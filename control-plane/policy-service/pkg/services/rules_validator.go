@@ -714,7 +714,14 @@ func validateEnforcementValues(prefix string, enforcement api.PolicyRuleEnforcem
 	return nil
 }
 
-func validateSourceAttribute(prefix string, source gvk_compliance.SetValueSource, attribute gvk_compliance.UserGroupAttribute, formatter api.BreakdownFormatter, fieldType api.MappingFieldType, specRef string) *api.Error {
+func validateSourceAttribute(
+	prefix string,
+	source gvk_compliance.SetValueSource,
+	attribute gvk_compliance.UserGroupAttribute,
+	formatter api.BreakdownFormatter,
+	fieldType api.MappingFieldType,
+	specRef string,
+) *api.Error {
 	attributeType := api.MAPPINGFIELDTYPE_INTEGER
 	if attribute == gvk_compliance.SupplementalGroupsAttribute {
 		attributeType = api.MAPPINGFIELDTYPE_INTEGERS
