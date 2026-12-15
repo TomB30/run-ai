@@ -45,6 +45,7 @@ type imageSetEnforcement struct {
 	overwrite       bool
 	targets         []manifestObjectLocation
 	protectedFields protectedSecurityFields
+	imageDefaults   *imageIDDefaults
 }
 
 func newImageSetEnforcement(manifest map[string]any, rule *ResolvedRule, attribute UserGroupAttribute, overwrite bool) (Enforcement, *policyApi.Error) {
@@ -125,7 +126,13 @@ func (ac *imageSetEnforcement) protectImageDefaults(target manifestObjectLocatio
 	} else {
 		ac.protectedFields.protect(target.object, field)
 	}
-	if target.parentPodSpec != nil || field == supplementalGroupsKey {
+	if target.parentPodSpec != nil {
+		if ac.imageDefaults != nil && securityContextOf(target.object)[field] == nil {
+			ac.imageDefaults.containers = append(ac.imageDefaults.containers, containerImageIDDefault{target: target, field: field})
+		}
+		return
+	}
+	if field == supplementalGroupsKey {
 		return
 	}
 	// A pod default covers containers that inherit its ID or use the image fallback.

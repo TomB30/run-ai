@@ -135,9 +135,10 @@ func RunRulesWithDependencies(ctx context.Context, manifest map[string]any, rule
 
 	for _, cycle := range cycles {
 		var prepared []preparedRuleCycle
+		var imageDefaults imageIDDefaults
 		if cycle == CycleSetValues {
 			var depErr *policyApi.Error
-			prepared, depErr = prepareSetCycle(ctx, manifest, rules, specSelectors)
+			prepared, depErr = prepareSetCycle(ctx, manifest, rules, specSelectors, &imageDefaults)
 			if depErr != nil {
 				errors = append(errors, depErr)
 				// Continue with other cycles - dependency errors don't block validation
@@ -158,6 +159,9 @@ func RunRulesWithDependencies(ctx context.Context, manifest map[string]any, rule
 			if apiErr != nil {
 				errors = append(errors, policyApi.NewError(apiErr.Code, apiErr.Message))
 			}
+		}
+		if conflict := imageDefaults.conflict(); conflict != nil && (maxErrors <= 0 || len(errors) < maxErrors) {
+			errors = append(errors, conflict)
 		}
 	}
 
@@ -182,7 +186,13 @@ func ensureWriterDependencies(manifest map[string]any, writers []ResolvedRule, s
 
 // prepareSetCycle shares the fields enforced by one rule with later defaults.
 // This protects those fields while preserving selector order.
-func prepareSetCycle(ctx context.Context, manifest map[string]any, rules []ResolvedRule, specSelectors map[string]policyApi.BreakdownSpecSelector) ([]preparedRuleCycle, *policyApi.Error) {
+func prepareSetCycle(
+	ctx context.Context,
+	manifest map[string]any,
+	rules []ResolvedRule,
+	specSelectors map[string]policyApi.BreakdownSpecSelector,
+	imageDefaults *imageIDDefaults,
+) ([]preparedRuleCycle, *policyApi.Error) {
 	prepared := make([]preparedRuleCycle, len(rules))
 	protectedFields := make(protectedSecurityFields)
 	var writers []ResolvedRule
@@ -194,9 +204,14 @@ func prepareSetCycle(ctx context.Context, manifest map[string]any, rules []Resol
 			switch action := enforcement.(type) {
 			case *SetEnforcement:
 				action.protectedFields = protectedFields
+				action.imageDefaults = imageDefaults
 				writesValue = true
 			case *imageSetEnforcement:
 				action.protectedFields = protectedFields
+				if !action.overwrite && action.securityField != supplementalGroupsKey {
+					imageDefaults.enable()
+					action.imageDefaults = imageDefaults
+				}
 			}
 		}
 		if writesValue {

@@ -518,6 +518,7 @@ func blockedPresentMessage(erp *policyApi.EffectiveRulesEffectiveRulesInner, v a
 type SetEnforcement struct {
 	manifestObjects manifestObjectIndex
 	protectedFields protectedSecurityFields
+	imageDefaults   *imageIDDefaults
 	tokenAttribute  UserGroupAttribute
 	value           map[string]any
 	overwrite       bool
@@ -637,6 +638,7 @@ func (ac *SetEnforcement) Exec(fieldName string, rule *ResolvedRule, _ []any, v 
 			_, setsTokenField = securityContextOf(srcValue)[supplementalGroupsKey].([]any)
 		}
 		wroteTokenField = wroteTokenField || setsTokenField
+		ac.imageDefaults.recordWrites(&ac.manifestObjects, v, srcValue, ac.overwrite)
 		if err := mergeSetValue(&v, srcValue, options, replaceGroups); err != nil {
 			return policyApi.NewError(http.StatusInternalServerError,
 				fmt.Sprintf("failed to merge set value for field %s: %v", fieldName, err))
