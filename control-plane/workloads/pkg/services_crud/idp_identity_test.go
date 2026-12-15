@@ -31,8 +31,9 @@ func TestInferenceOmittedIdpIdentity(t *testing.T) {
 		{"partial claims", str("2001"), nil, nil, number(2001), nil, nil},
 		{"invalid claims", str("invalid"), str("invalid"), str("invalid"), nil, nil, nil},
 		{"empty claims", str(""), str(""), str(""), nil, nil, nil},
+		{"empty group list", nil, nil, str("[]"), nil, nil, nil},
 		{"zero claims", str("0"), str("0"), str("0"), number(0), number(0), str("0")},
-		{"mixed groups", nil, nil, str(" 2003,invalid,2004 "), nil, nil, str("2003,2004")},
+		{"mixed groups", nil, nil, str(" 02003,invalid,+2004 "), nil, nil, str("02003,+2004")},
 	}
 	for _, workloadType := range []string{Inference, DistributedInference} {
 		for _, withDefaults := range []bool{false, true} {

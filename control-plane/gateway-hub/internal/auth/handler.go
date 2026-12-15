@@ -112,7 +112,7 @@ func setResponseHeaders(w http.ResponseWriter, ctx context.Context, claims *Runa
 	hctx = context.WithValue(hctx, runaictx.CfGId, claims.GID)
 	hctx = context.WithValue(hctx, runaictx.CfUId, claims.UID)
 	hctx = context.WithValue(hctx, runaictx.CfSId, claims.SID)
-	hctx = context.WithValue(hctx, runaictx.CfSupplementalGroups, intSliceToStr(claims.SupplementaryGroups))
+	hctx = context.WithValue(hctx, runaictx.CfSupplementalGroups, encodeSupplementalGroups(claims.SupplementaryGroups))
 	hctx = context.WithValue(hctx, runaictx.CfIsManagementTenant, fmt.Sprintf("%t", isManagement))
 	hctx = context.WithValue(hctx, runaictx.CfClientId, clientId)
 	if len(claims.Groups) > 0 {
@@ -227,9 +227,13 @@ func isAccessKey(c *RunaiClaims) bool {
 	return subjectType(c) == subjectTypeServiceAccount && c.ClientType == clientTypeAccessKey
 }
 
-func intSliceToStr(ints []int) string {
-	parts := make([]string, len(ints))
-	for i, v := range ints {
+func encodeSupplementalGroups(groups []int) string {
+	// An empty header is dropped by request middleware. Preserve an explicit empty list.
+	if groups != nil && len(groups) == 0 {
+		return "[]"
+	}
+	parts := make([]string, len(groups))
+	for i, v := range groups {
 		parts[i] = fmt.Sprintf("%d", v)
 	}
 	return strings.Join(parts, ",")

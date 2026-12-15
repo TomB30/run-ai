@@ -67,6 +67,7 @@ import (
 	runv1 "github.com/dsx-ai-factory/run-ai/runai-cluster/cluster/sdk/apis/run/v1alpha1"
 
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-and-policies/workloadutils"
+	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-and-policies/workloadutils/idpclaims"
 )
 
 const (
@@ -758,50 +759,18 @@ func setTokenUIDGIDForSecurity(ctx context.Context, security workloadsApi.Worksp
 		return nil, nil
 	}
 
-	// Handle UID
-	uidFromContext := runaictx.GetString(ctx, runaictx.CfUId)
-	if uidFromContext == nil {
-		if security.RunAsUid.IsSet() {
-			security.RunAsUid = *workloadsApi.NewNullableInt64(security.RunAsUid.Get())
-		}
-	} else {
-		if uidInt, err := strconv.ParseInt(*uidFromContext, 10, 64); err == nil {
-			security.RunAsUid = *workloadsApi.NewNullableInt64(convutils.Ref(uidInt))
-		} else {
-			logging.Errorf("failed to parse uid claim: %v", err)
-		}
+	if uid, found := idpclaims.ReadNumericIDClaim(ctx, runaictx.CfUId); found {
+		security.SetRunAsUid(uid)
 	}
-
-	// Handle GID
-	gidFromContext := runaictx.GetString(ctx, runaictx.CfGId)
-	if gidFromContext == nil {
-		if security.RunAsGid.IsSet() {
-			security.RunAsGid = *workloadsApi.NewNullableInt64(security.RunAsGid.Get())
-		}
-	} else {
-		if gidInt, err := strconv.ParseInt(*gidFromContext, 10, 64); err == nil {
-			security.RunAsGid = *workloadsApi.NewNullableInt64(convutils.Ref(gidInt))
-		} else {
-			logging.Errorf("failed to parse gid claim: %v", err)
-		}
+	if gid, found := idpclaims.ReadNumericIDClaim(ctx, runaictx.CfGId); found {
+		security.SetRunAsGid(gid)
 	}
-
-	// Handle supplemental groups
-	suppGroupsFromContext := runaictx.GetString(ctx, runaictx.CfSupplementalGroups)
-	if suppGroupsFromContext != nil && len(*suppGroupsFromContext) > 0 {
-		groups := strings.Split(*suppGroupsFromContext, ",")
-		validGroups := make([]string, 0, len(groups))
+	if groups := idpclaims.ReadSupplementalGroupClaims(ctx); len(groups) > 0 {
+		claims := make([]string, 0, len(groups))
 		for _, group := range groups {
-			group = strings.TrimSpace(group)
-			if _, err := strconv.ParseInt(group, 10, 64); err == nil {
-				validGroups = append(validGroups, group)
-			} else {
-				logging.Errorf("failed to parse supplemental group: %v", err)
-			}
+			claims = append(claims, group.Text)
 		}
-		if len(validGroups) > 0 {
-			security.SupplementalGroups = *workloadsApi.NewNullableString(convutils.Ref(strings.Join(validGroups, ",")))
-		}
+		security.SetSupplementalGroups(strings.Join(claims, ","))
 	}
 
 	return &security, nil
