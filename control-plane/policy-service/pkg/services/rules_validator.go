@@ -16,6 +16,7 @@ import (
 
 	"github.com/dsx-ai-factory/run-ai/control-plane/policy-service/generated/pkg/api"
 	"github.com/dsx-ai-factory/run-ai/control-plane/policy-service/pkg/database/dbmodel"
+	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-and-policies/gvk_compliance"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/convutils"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/datastructs"
 	"github.com/itchyny/gojq"
@@ -175,7 +176,7 @@ func validateOneRule(issues *ruleIssues, idx int, rule api.PolicyRule, breakdown
 			issues.addf("%s: items is only applicable to fields with itemSelectors", enforcementPrefix)
 		}
 
-		issues.add(validateEnforcementValues(enforcementPrefix, enforcement, formatter, fieldType))
+		issues.add(validateEnforcementValues(enforcementPrefix, enforcement, formatter, fieldType, variation.SpecRef))
 
 		if k := PolicyRuleEnforcementKind(&rule.Enforcements[j]); k != "" {
 			if k != EnforcementSet && k != EnforcementDefault && len(byEnforcementType[k]) > 0 {
@@ -599,7 +600,7 @@ func validateEnforcementsForType(prefix string, enforcement api.PolicyRuleEnforc
 	return nil
 }
 
-func validateEnforcementValues(prefix string, enforcement api.PolicyRuleEnforcement, formatter api.BreakdownFormatter, fieldType api.MappingFieldType) *api.Error {
+func validateEnforcementValues(prefix string, enforcement api.PolicyRuleEnforcement, formatter api.BreakdownFormatter, fieldType api.MappingFieldType, specRef string) *api.Error {
 	if enforcement.Match != nil {
 		if _, err := regexp.Compile(*enforcement.Match); err != nil {
 			return api.NewValidationError(fmt.Sprintf("%s: match %q is not a valid regular expression: %v", prefix, *enforcement.Match, err))
@@ -638,10 +639,18 @@ func validateEnforcementValues(prefix string, enforcement api.PolicyRuleEnforcem
 
 	if enforcement.Set != nil || enforcement.Default != nil {
 		values := enforcement.Set
-		enforcementName := "set"
+		enforcementName := EnforcementSet
 		if values == nil {
 			values = enforcement.Default
-			enforcementName = "default"
+			enforcementName = EnforcementDefault
+		}
+
+		source, attribute, err := gvk_compliance.ParseEnforcementValueSource(values, enforcementName, convutils.Deref(formatter.Builtin, ""))
+		if err != nil {
+			return api.NewValidationError(fmt.Sprintf("%s: %v", prefix, err))
+		}
+		if source != gvk_compliance.SetSourceLiteral {
+			return validateSourceAttribute(prefix, source, attribute, formatter, fieldType, specRef)
 		}
 
 		switch {
@@ -702,6 +711,43 @@ func validateEnforcementValues(prefix string, enforcement api.PolicyRuleEnforcem
 			"%s: constraint enforcements require a builtin formatter or a formatter with getExpr", prefix))
 	}
 
+	return nil
+}
+
+func validateSourceAttribute(prefix string, source gvk_compliance.SetValueSource, attribute gvk_compliance.UserGroupAttribute, formatter api.BreakdownFormatter, fieldType api.MappingFieldType, specRef string) *api.Error {
+	attributeType := api.MAPPINGFIELDTYPE_INTEGER
+	if attribute == gvk_compliance.SupplementalGroupsAttribute {
+		attributeType = api.MAPPINGFIELDTYPE_INTEGERS
+	}
+	if fieldType != attributeType {
+		return api.NewValidationError(fmt.Sprintf("%s: %s %q requires field type %q", prefix, source, attribute, attributeType))
+	}
+	builtinFormatterName := convutils.Deref(formatter.Builtin, "")
+	if source == gvk_compliance.SetSourceImage {
+		if _, err := gvk_compliance.ResolveImageSecurityField(attribute, builtinFormatterName, specRef); err != nil {
+			return api.NewValidationError(fmt.Sprintf("%s: %v", prefix, err))
+		}
+		return nil
+	}
+	if err := gvk_compliance.ValidateIdPTokenMapping(attribute, builtinFormatterName, specRef); err != nil {
+		return api.NewValidationError(fmt.Sprintf("%s: %v", prefix, err))
+	}
+	if builtinFormatterName == dbmodel.BuiltinFormatterKeyValue {
+		return nil
+	}
+
+	// fromIdpToken supplies a single argument named "value".
+	const tokenFormatterRequirement = "fromIdpToken requires a KeyValue formatter or a setExpr with only a value argument"
+	if builtinFormatterName != "" || formatter.ArrayKey != nil {
+		return api.NewValidationError(prefix + ": " + tokenFormatterRequirement)
+	}
+	args := collectQueryArgs(convutils.Deref(formatter.SetExpr, ""))
+	if !args.EqualTo(datastructs.NewSet(DefaultArgName)) {
+		return api.NewValidationError(prefix + ": " + tokenFormatterRequirement)
+	}
+	if argType, declared := formatter.ArgsInfo[DefaultArgName]; declared && argType != attributeType {
+		return api.NewValidationError(fmt.Sprintf("%s: fromIdpToken %q requires formatter value argument type %q", prefix, attribute, attributeType))
+	}
 	return nil
 }
 

@@ -410,6 +410,86 @@ var _ = Describe("RulesValidator", func() {
 		})
 	})
 
+	Context("SET and DEFAULT value source validation", func() {
+		const uidPath = "securityContext.runAsUser"
+		integer := api.MAPPINGFIELDTYPE_INTEGER
+		integers := api.MAPPINGFIELDTYPE_INTEGERS
+
+		expectValidation := func(enforcement api.PolicyRuleEnforcement, fieldType api.MappingFieldType, specRef string, formatter api.BreakdownFormatter, expectedError string) {
+			field := strings.TrimPrefix(specRef, "securityContext.")
+			bd := mkBreakdown(field, fieldType, formatter, nil)
+			bd.Fields[field][0].SpecRef = specRef
+			rules := mkRule(field, "sel1", enforcement)
+			err := pa.validateRules(nil, bd, rules, newRuleIssues(0)).toError()
+			if expectedError == "" {
+				Expect(err).To(BeNil())
+				return
+			}
+			Expect(err).To(HaveField("Message", ContainSubstring(expectedError)))
+		}
+
+		DescribeTable("checks source arguments and their target mapping",
+			func(values map[string]any, fieldType api.MappingFieldType, specRef, expectedError string) {
+				expectValidation(api.PolicyRuleEnforcement{Set: values}, fieldType, specRef, builtinFormatter, expectedError)
+			},
+			Entry("accepts token UID", map[string]any{"fromIdpToken": "uid"}, integer, uidPath, ""),
+			Entry("accepts image GID", map[string]any{"fromTheImage": "gid"}, integer, "securityContext.runAsGroup", ""),
+			Entry("accepts image groups", map[string]any{"fromTheImage": "supplementalGroups"}, integers, "securityContext.supplementalGroups", ""),
+			Entry("rejects a token source and a literal", map[string]any{"fromIdpToken": "uid", "value": 42}, integer, uidPath, "exactly one"),
+			Entry("rejects an image source and a null literal", map[string]any{"fromTheImage": "uid", "value": nil}, integer, uidPath, "exactly one"),
+			Entry("rejects both derived value sources", map[string]any{"fromTheImage": "uid", "fromIdpToken": "uid"}, integer, uidPath, "exactly one"),
+			Entry("rejects an unknown attribute", map[string]any{"fromTheImage": "username"}, integer, uidPath, "must be uid, gid or supplementalGroups"),
+			Entry("rejects a null attribute", map[string]any{"fromIdpToken": nil}, integer, uidPath, "must be uid, gid or supplementalGroups"),
+			Entry("rejects unrecognized formatter arguments", map[string]any{"fromIdpToken": "uid", "key": "extra"}, integer, uidPath, "cannot be combined"),
+			Entry("rejects groups for a scalar field", map[string]any{"fromIdpToken": "supplementalGroups"}, integer, uidPath, "requires field type"),
+			Entry("rejects token UID for a GID mapping", map[string]any{"fromIdpToken": "uid"}, integer, "securityContext.runAsGroup", "requires a mapping to "+uidPath),
+			Entry("rejects token UID relative to a pod template", map[string]any{"fromIdpToken": "uid"}, integer, "spec."+uidPath, "requires a mapping to "+uidPath),
+			Entry("rejects token groups relative to a pod template", map[string]any{"fromIdpToken": "supplementalGroups"}, integers, "spec.securityContext.supplementalGroups", "requires a mapping to securityContext.supplementalGroups"),
+			Entry("rejects image UID for a GID mapping", map[string]any{"fromTheImage": "uid"}, integer, "securityContext.runAsGroup", "requires a KeyValue mapping to "+uidPath),
+		)
+
+		DescribeTable("checks DEFAULT value sources",
+			func(values map[string]any, fieldType api.MappingFieldType, specRef, expectedError string) {
+				expectValidation(api.PolicyRuleEnforcement{Default: values}, fieldType, specRef, builtinFormatter, expectedError)
+			},
+			Entry("accepts token UID", map[string]any{"fromIdpToken": "uid"}, integer, uidPath, ""),
+			Entry("accepts token groups", map[string]any{"fromIdpToken": "supplementalGroups"}, integers, "securityContext.supplementalGroups", ""),
+			Entry("rejects token UID for Deployment replicas", map[string]any{"fromIdpToken": "uid"}, integer, "replicas", "requires a mapping to "+uidPath),
+			Entry("rejects a token source and a literal", map[string]any{"fromIdpToken": "uid", "value": 42}, integer, uidPath, "default must specify exactly one"),
+			Entry("accepts image UID", map[string]any{"fromTheImage": "uid"}, integer, uidPath, ""),
+			Entry("accepts image GID", map[string]any{"fromTheImage": "gid"}, integer, "securityContext.runAsGroup", ""),
+			Entry("accepts image groups", map[string]any{"fromTheImage": "supplementalGroups"}, integers, "securityContext.supplementalGroups", ""),
+			Entry("rejects an image source and a null literal", map[string]any{"fromTheImage": "uid", "value": nil}, integer, uidPath, "default must specify exactly one"),
+			Entry("rejects both derived value sources", map[string]any{"fromTheImage": "uid", "fromIdpToken": "uid"}, integer, uidPath, "default must specify exactly one"),
+			Entry("rejects image UID for a GID mapping", map[string]any{"fromTheImage": "uid"}, integer, "securityContext.runAsGroup", "requires a KeyValue mapping to "+uidPath),
+		)
+
+		It("accepts fromTheImage as a named argument in a custom DEFAULT", func() {
+			expectValidation(api.PolicyRuleEnforcement{Default: map[string]any{"fromTheImage": 42}}, integer, uidPath, api.BreakdownFormatter{
+				SetExpr:  convutils.Ref(`{securityContext: {runAsUser: $ARGS.named.fromTheImage}}`),
+				ArgsInfo: map[string]api.MappingFieldType{"fromTheImage": integer},
+			}, "")
+		})
+
+		DescribeTable("checks the token formatter value argument",
+			func(formatter api.BreakdownFormatter, expectedError string) {
+				expectValidation(api.PolicyRuleEnforcement{Set: map[string]any{"fromIdpToken": "uid"}}, integer, uidPath, formatter, expectedError)
+			},
+			Entry("accepts a typed value expression", api.BreakdownFormatter{
+				SetExpr:  convutils.Ref(`{"securityContext": {"runAsUser": $ARGS.named.value}}`),
+				ArgsInfo: map[string]api.MappingFieldType{"value": integer},
+			}, ""),
+			Entry("rejects an incompatible argument type", api.BreakdownFormatter{
+				SetExpr:  convutils.Ref(`{"securityContext": {"runAsUser": $ARGS.named.value}}`),
+				ArgsInfo: map[string]api.MappingFieldType{"value": api.MAPPINGFIELDTYPE_STRING},
+			}, "requires formatter value argument type"),
+			Entry("rejects extra expression arguments", api.BreakdownFormatter{
+				SetExpr: convutils.Ref(`{($ARGS.named.key): $ARGS.named.value}`),
+			}, "setExpr with only a value argument"),
+			Entry("rejects a map formatter", api.BreakdownFormatter{Builtin: convutils.Ref("KeyValueMap")}, "requires a KeyValue formatter"),
+		)
+	})
+
 	Context("custom formatter set/default validation", func() {
 		bd := mkBreakdown("fld", api.MAPPINGFIELDTYPE_STRING, customFormatter, nil)
 

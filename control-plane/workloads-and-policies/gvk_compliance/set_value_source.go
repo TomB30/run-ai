@@ -48,9 +48,9 @@ func (attribute UserGroupAttribute) securityFieldPath() string {
 	return securityContextKey + "." + userGroupAttributes[attribute].securityField
 }
 
-// ValidateTokenSetMapping allows custom formatters to omit specRef if their
+// ValidateIdPTokenMapping allows custom formatters to omit specRef if their
 // set expression writes the security context field directly.
-func ValidateTokenSetMapping(attribute UserGroupAttribute, builtin, specRef string) error {
+func ValidateIdPTokenMapping(attribute UserGroupAttribute, builtin, specRef string) error {
 	fieldPath := attribute.securityFieldPath()
 	if specRef != fieldPath && (builtin != "" || specRef != "") {
 		return fmt.Errorf("fromIdpToken %q requires a mapping to %s", attribute, fieldPath)
