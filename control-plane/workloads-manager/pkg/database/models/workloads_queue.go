@@ -15,6 +15,7 @@ import (
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/internal/generated/pkg/api"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/convutils"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/dbmodels"
+	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaictx"
 	"gorm.io/gorm"
 
 	"github.com/google/uuid"
@@ -417,6 +418,8 @@ func clonePtr[T any](in *T) *T {
 
 // WorkloadConfiguration represents all workload configuration
 type WorkloadConfiguration struct {
+	// Preserve the submitter's claims so policy uses the same UID, GID, and groups on edits.
+	SubmitterIdPClaims map[runaictx.ContextField]string `json:"submitterIdpClaims,omitempty"`
 	// PodOwnershipLabelsStamped records creation-time stamping so old templates remain unchanged on edits.
 	PodOwnershipLabelsStamped bool                     `json:"podOwnershipLabelsStamped,omitempty"`
 	Mnnvl                     *MnnvlConfiguration      `json:"mnnvl,omitempty"`

@@ -6,16 +6,22 @@
 package dao
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"net/http"
+	"strings"
 
 	authorization "github.com/dsx-ai-factory/run-ai/control-plane/authorization/pkg/client/generated"
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/database/models"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/logging"
+	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaictx"
+	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaidb"
 	dbtesting "github.com/dsx-ai-factory/run-ai/runai-common-packages/runaidb/testing"
 	"github.com/jackc/pgx/v5/pgconn"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 const (
@@ -82,7 +88,7 @@ var _ = Describe("DbUpdateWorkloadOptimistic", func() {
 var _ = Describe("DbUpsertWorkload", func() {
 	type returnedCount struct{ UpdateCount int64 }
 
-	It("returns the assigned count when updating an existing workload", func() {
+	It("updates an existing workload and returns the assigned count", func() {
 		mocker := setupSQLMock(GinkgoT())
 		record := testQueueRecord()
 		mocker.ExpectTransaction().Begin()
@@ -93,17 +99,35 @@ var _ = Describe("DbUpsertWorkload", func() {
 		Expect(record.UpdateCount).To(Equal(int64(130)))
 	})
 
-	It("returns the assigned count when inserting a workload without an ID", func() {
+	It("inserts the submitter claims without logging them and returns the assigned count", func() {
 		mocker := setupSQLMock(GinkgoT())
+		db := runaidb.DB()
+		Expect(RedactSQLArguments(db)).To(Succeed())
+
+		var logs bytes.Buffer
+		db.Actual().Logger = gormlogger.New(log.New(&logs, "", 0), gormlogger.Config{LogLevel: gormlogger.Info})
+
 		record := testQueueRecord()
 		record.ID = ""
+		record.Configuration = &models.WorkloadConfiguration{
+			SubmitterIdPClaims: map[runaictx.ContextField]string{runaictx.CfUId: "1001"},
+		}
+
+		args := make([]any, strings.Count(sqlInsertWorkload, "?"))
+		for i := range args {
+			args[i] = dbtesting.AnyArg()
+		}
+		const claimsJSON = `{"submitterIdpClaims":{"uid":"1001"}}`
+		args[17] = claimsJSON // configuration
 		mocker.ExpectTransaction().Begin()
-		mocker.ExpectQuery(sqlInsertWorkload + " RETURNING update_count").Returns([]returnedCount{{120}})
+		mocker.ExpectQuery(sqlInsertWorkload+" RETURNING update_count", args...).Returns([]returnedCount{{120}})
 		mocker.ExpectTransaction().Commit()
 
 		Expect(DbUpsertWorkload(ctxWithTenant(), record)).To(BeNil())
 		Expect(record.ID).ToNot(BeEmpty())
 		Expect(record.UpdateCount).To(Equal(int64(120)))
+		Expect(logs.String()).To(ContainSubstring("VALUES ($1,"))
+		Expect(logs.String()).NotTo(ContainSubstring(claimsJSON))
 	})
 
 	It("rolls back a YAML queue write when its assigned count cannot be saved", func() {
@@ -181,9 +205,12 @@ var _ = Describe("DbMarkWorkloadDeleted", func() {
 })
 
 var _ = Describe("DbGetWorkload", func() {
-	It("returns the matching workload", func() {
+	It("returns the matching workload with its submitter claims", func() {
 		mocker := setupSQLMock(GinkgoT())
 		expected := testQueueRecord()
+		expected.Configuration = &models.WorkloadConfiguration{
+			SubmitterIdPClaims: map[runaictx.ContextField]string{runaictx.CfUId: "1001"},
+		}
 		mocker.ExpectQuery(sqlGetWorkloadByID, testWorkloadID, testTenantID, 1).
 			Returns([]models.WorkloadsQueueRecord{*expected})
 
@@ -191,6 +218,7 @@ var _ = Describe("DbGetWorkload", func() {
 		Expect(err).To(BeNil())
 		Expect(got.ID).To(Equal(testWorkloadID))
 		Expect(got.Name).To(Equal(expected.Name))
+		Expect(got.Configuration).To(Equal(expected.Configuration))
 	})
 
 	It("applies tenant scope", func() {

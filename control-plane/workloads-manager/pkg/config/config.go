@@ -22,7 +22,8 @@ type Services struct {
 	ClusterCacheExpirationSec int `mapstructure:"cluster_cache_expiration_sec" validate:"required"`
 	ClusterCacheCleanupSec    int `mapstructure:"cluster_cache_cleanup_sec" validate:"required"`
 
-	SuspendDefCacheTTLSec int `mapstructure:"suspend_def_cache_ttl_sec" validate:"required"`
+	SuspendDefCacheTTLSec     int  `mapstructure:"suspend_def_cache_ttl_sec" validate:"required"`
+	CaptureSubmitterIdPClaims bool `mapstructure:"capture_submitter_idp_claims"`
 }
 
 func (s *Services) SetDefaults() {
@@ -37,6 +38,7 @@ func (s *Services) SetDefaults() {
 	s.ClusterCacheCleanupSec = 1200   // cluster cache cleanup 20 minutes
 
 	s.SuspendDefCacheTTLSec = 300 // suspend definition cache TTL 5 minutes
+	s.CaptureSubmitterIdPClaims = true
 }
 
 type Server struct {

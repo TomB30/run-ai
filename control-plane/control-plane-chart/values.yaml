@@ -4131,6 +4131,8 @@ workloadsManager:
     clusterCacheExpirationSeconds: 60
     clusterCacheCleanupSeconds: 1200
     suspendDefCacheTTLSeconds: 300
+    # Set to false during rolling upgrades until all Workloads Manager and Gateway Hub replicas support claim capture.
+    captureSubmitterIdPClaims: true
 
 unleashEdge:
   name: unleash-edge

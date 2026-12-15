@@ -47,4 +47,5 @@ data:
   CLUSTER_CACHE_EXPIRATION_SEC: {{ $top.Values.workloadsManager.config.clusterCacheExpirationSeconds | quote }}
   CLUSTER_CACHE_CLEANUP_SEC: {{ $top.Values.workloadsManager.config.clusterCacheCleanupSeconds | quote }}
   SUSPEND_DEF_CACHE_TTL_SEC: {{ $top.Values.workloadsManager.config.suspendDefCacheTTLSeconds | quote }}
+  CAPTURE_SUBMITTER_IDP_CLAIMS: {{ $top.Values.workloadsManager.config.captureSubmitterIdPClaims | quote }}
 {{- end }}

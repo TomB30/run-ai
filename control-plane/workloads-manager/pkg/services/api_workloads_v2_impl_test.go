@@ -46,6 +46,7 @@ import (
 	"github.com/dsx-ai-factory/run-ai/runai-cluster/common/cluster-capabilities/checker"
 	checkerClusterClient "github.com/dsx-ai-factory/run-ai/runai-cluster/common/cluster-capabilities/clients/cluster"
 	cache "github.com/dsx-ai-factory/run-ai/runai-common-packages/cache/v2"
+	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaictx"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaidb"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaidb/orm"
 	kartav1alpha1 "github.com/run-ai/karta/pkg/api/runai/v1alpha1"
@@ -737,7 +738,7 @@ var _ = Describe("WorkloadsV2Impl", func() {
 			// The archive must keep plugin fields written by another manager version
 			// and numbers too large for a float64 to represent.
 			_, err := runaidb.DB().Exec(`UPDATE workloads_queue SET configuration =
-				configuration || '{"extraPlugin":{"value":9007199254740993}}'::jsonb WHERE id = ?`, id)
+				configuration || '{"extraPlugin":{"value":9007199254740993},"submitterIdpClaims":{"uid":"90501"}}'::jsonb WHERE id = ?`, id)
 			Expect(err).NotTo(HaveOccurred())
 			previous = current()
 
@@ -819,7 +820,10 @@ var _ = Describe("WorkloadsV2Impl", func() {
 				Expect(snapshot.ProjectId).To(Equal(previous.ProjectId))
 				Expect(snapshot.RawManifest).To(MatchJSON(gojsonq.ToBytes(previous.RawManifest)))
 				Expect(snapshot.EffectiveManifest).To(MatchJSON(gojsonq.ToBytes(previous.EffectiveManifest)))
-				Expect(snapshot.Configuration).To(HaveValue(ContainSubstring("9007199254740993")))
+				Expect(snapshot.Configuration).To(HaveValue(And(
+					ContainSubstring("9007199254740993"),
+					Not(ContainSubstring("submitterIdpClaims")),
+				)))
 				if calls == 1 {
 					first = &snapshot
 					return workloadsApi.NewError(http.StatusServiceUnavailable, "snapshot acknowledgment lost")
@@ -835,6 +839,7 @@ var _ = Describe("WorkloadsV2Impl", func() {
 			Expect(calls).To(Equal(2))
 			Expect(current().UpdateCount).To(BeNumerically(">", previous.UpdateCount))
 			Expect(current().RawManifest["spec"]).To(HaveKeyWithValue("replicas", json.Number("3")))
+			Expect(current().Configuration.SubmitterIdPClaims).To(HaveKeyWithValue(runaictx.CfUId, "90501"))
 		})
 
 		DescribeTable("keeps the outgoing configuration available for retry when workloads-service rejects the archive", func(status int32) {

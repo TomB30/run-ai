@@ -396,6 +396,10 @@ func (w *WorkloadsV2Impl) CreateWorkloadV2WithDryRun(ctx context.Context, reques
 	}
 
 	qRecord.Configuration = configuration
+	// Converted workloads resolve token-derived IDs in V1 and skip V2 policy.
+	if !qRecord.TranslatedFromV1 && config.Get[*ourConfig.Services]().CaptureSubmitterIdPClaims {
+		configuration.SubmitterIdPClaims = captureSubmitterIdPClaims(ctx)
+	}
 
 	polErrs := ApplyPolicy(ctx, &qRecord, PolicyMaxErrors)
 	if len(polErrs) > 0 {
@@ -977,6 +981,11 @@ func (w *WorkloadsV2Impl) updateWorkloadV2(ctx context.Context, workloadId strin
 		}
 		if routingErr := applyInferenceRouting(routingAdapter, inferenceDefaults, effectiveManifest, configuration, qRecord.Name); routingErr != nil {
 			return nil, SubmissionErrorToApiError(routingErr)
+		}
+		// The update request supplies new configuration. Preserve the UID,
+		// GID, and supplemental groups captured when the workload was created.
+		if qRecord.Configuration != nil {
+			configuration.SubmitterIdPClaims = qRecord.Configuration.SubmitterIdPClaims
 		}
 		qRecord.Configuration = configuration
 	}

@@ -37,11 +37,11 @@ func workloadReplacementConflict() *api.Error {
 }
 
 func DbGetManifestSnapshotContent(ctx context.Context, record *models.WorkloadsQueueRecord) (*ManifestSnapshotContent, *api.Error) {
-	// Keep the exact JSON objects, including numbers and plugin fields this
-	// version of workloads-manager may not understand.
+	// Remove the submitter's claims directly in SQL to preserve numbers
+	// and plugin fields the manager may not understand.
 	var content ManifestSnapshotContent
 	err := workloadAtUpdateCount(runaidb.DB().WithContext(ctx), record, record.UpdateCount).
-		Select("raw_manifest::text, effective_manifest::text, NULLIF(configuration, 'null'::jsonb)::text").
+		Select("raw_manifest::text, effective_manifest::text, (NULLIF(configuration, 'null'::jsonb) - 'submitterIdpClaims')::text").
 		Row().Scan(&content.RawManifest, &content.EffectiveManifest, &content.Configuration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workloadReplacementConflict()

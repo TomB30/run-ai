@@ -16,6 +16,7 @@ import (
 var _ = ginkgo.Describe("Config", func() {
 	ginkgo.BeforeEach(func() {
 		os.Unsetenv("SERVICE_PORT")
+		os.Unsetenv("CAPTURE_SUBMITTER_IDP_CLAIMS")
 	})
 
 	ginkgo.Describe("GetConfig", func() {
@@ -29,13 +30,14 @@ var _ = ginkgo.Describe("Config", func() {
 
 				gomega.Expect(serverConfig.ServicePort).To(gomega.Equal(8080))
 				gomega.Expect(servicesConfig.AuthorizationUrl).To(gomega.Equal("http://runai-backend-authorization:8080"))
+				gomega.Expect(servicesConfig.CaptureSubmitterIdPClaims).To(gomega.BeTrue())
 			})
 		})
 
 		ginkgo.Context("with specific values", func() {
-			ginkgo.It("should return configuration with custom service port", func() {
-				// Set environment variables BEFORE Init()
+			ginkgo.It("reads the custom service port and disables submitter claim capture", func() {
 				gomega.Expect(os.Setenv("SERVICE_PORT", "9001")).To(gomega.Succeed())
+				ginkgo.GinkgoT().Setenv("CAPTURE_SUBMITTER_IDP_CLAIMS", "false")
 
 				config.FlushAll()
 				Init()
@@ -45,6 +47,7 @@ var _ = ginkgo.Describe("Config", func() {
 
 				gomega.Expect(serverConfig.ServicePort).To(gomega.Equal(9001))
 				gomega.Expect(servicesConfig.AuthorizationUrl).To(gomega.Equal("http://runai-backend-authorization:8080"))
+				gomega.Expect(servicesConfig.CaptureSubmitterIdPClaims).To(gomega.BeFalse())
 			})
 		})
 	})

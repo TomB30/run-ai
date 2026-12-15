@@ -15,6 +15,7 @@ import (
 
 	auth_client "github.com/dsx-ai-factory/run-ai/control-plane/authorization/pkg/client"
 	service_conf "github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/config"
+	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/database/dao"
 	pubsub "github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/pubsub"
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/router"
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/services"
@@ -64,6 +65,9 @@ func init() {
 	runaidb.SetLogger(logging.Actual())
 	if err := runaidb.Init(nil); err != nil {
 		logging.Fatalf("failed to initialize database: %v", err)
+	}
+	if err := dao.RedactSQLArguments(runaidb.DB()); err != nil {
+		logging.Fatalf("failed to redact SQL arguments: %v", err)
 	}
 
 	setting.Init(nil, nil)
