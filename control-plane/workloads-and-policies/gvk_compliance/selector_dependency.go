@@ -42,32 +42,18 @@ func selectorParamsKey(selectorName string, params map[string]any) string {
 	return selectorName + ":" + string(paramsJSON)
 }
 
-// CollectDependencies extracts spec selector dependencies from the breakdown for selectors
-// that are used by rules with SET or DEFAULT enforcements. Each unique (selector, params)
-// combination is collected separately to ensure paths are created for all param variations.
-// This function recursively collects the entire dependency chain - if X depends on Y and
-// Y depends on Z, all three are collected.
-func CollectDependencies(
-	rules []ResolvedRule,
+// collectWriterDependencies includes the full selector chain for each rule
+// selected as a value writer. Different selector parameters can create different paths.
+func collectWriterDependencies(
+	writers []ResolvedRule,
 	specSelectors map[string]policyApi.BreakdownSpecSelector,
 ) []SpecSelectorDependency {
 	// Track unique (selector, params) pairs
 	seen := datastructs.NewSet[string]()
 	var deps []SpecSelectorDependency
 
-	for _, rule := range rules {
-		if !hasSetOrDefaultEnforcement(rule.rule.Enforcements) {
-			continue
-		}
-
-		// Get params from this specific rule
-		var params map[string]any
-		if rule.rule.SelectorParams != nil {
-			params = rule.rule.SelectorParams
-		}
-
-		// Recursively collect dependencies for this selector and its parent chain
-		collectDependencyChain(rule.rule.SpecSelector, params, specSelectors, seen, &deps)
+	for _, writer := range writers {
+		collectDependencyChain(writer.rule.SpecSelector, writer.rule.SelectorParams, specSelectors, seen, &deps)
 	}
 
 	return deps
@@ -228,14 +214,4 @@ func ensurePath(parent map[string]any, pathSegments []string) {
 		}
 		current = next
 	}
-}
-
-// hasSetOrDefaultEnforcement returns true if any enforcement is a SET or DEFAULT.
-func hasSetOrDefaultEnforcement(enforcements []policyApi.PolicyRuleEnforcement) bool {
-	for _, enforcement := range enforcements {
-		if enforcement.PolicyEnforcementSet != nil || enforcement.PolicyEnforcementDefault != nil {
-			return true
-		}
-	}
-	return false
 }

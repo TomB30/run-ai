@@ -16,7 +16,6 @@ import (
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/convutils"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/datastructs"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/validation"
-	"github.com/itchyny/gojq"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -195,10 +194,7 @@ func postValidateSetOrDefaultAgainstPeers(prefix string, fieldType api.MappingFi
 	}
 
 	if formatter.SetExpr != nil {
-		setExprArgs := datastructs.NewSet[string]()
-		if q, err := gojq.Parse(*formatter.SetExpr); err == nil {
-			CollectArgsNamedReferences(q, setExprArgs)
-		}
+		setExprArgs := collectQueryArgs(*formatter.SetExpr)
 		for paramName, paramValue := range values {
 			if !setExprArgs.Has(paramName) {
 				continue

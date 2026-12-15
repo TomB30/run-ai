@@ -408,19 +408,13 @@ func validateSelectorParams(prefix string, params map[string]interface{}, specSe
 	return nil
 }
 
-func collectQueryArgs(specSelQuery string, itemSelQuery string) datastructs.Set[string] {
+func collectQueryArgs(queries ...string) datastructs.Set[string] {
 	args := datastructs.NewSet[string]()
-
-	if q, err := gojq.Parse(specSelQuery); err == nil {
-		CollectArgsNamedReferences(q, args)
-	}
-
-	if itemSelQuery != "" {
-		if q, err := gojq.Parse(itemSelQuery); err == nil {
+	for _, query := range queries {
+		if q, err := gojq.Parse(query); err == nil {
 			CollectArgsNamedReferences(q, args)
 		}
 	}
-
 	return args
 }
 
@@ -656,10 +650,7 @@ func validateEnforcementValues(prefix string, enforcement api.PolicyRuleEnforcem
 				return err
 			}
 		case formatter.SetExpr != nil:
-			setExprArgs := datastructs.NewSet[string]()
-			if q, err := gojq.Parse(*formatter.SetExpr); err == nil {
-				CollectArgsNamedReferences(q, setExprArgs)
-			}
+			setExprArgs := collectQueryArgs(*formatter.SetExpr)
 
 			for paramName := range values {
 				if !setExprArgs.Has(paramName) {

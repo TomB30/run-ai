@@ -6,6 +6,8 @@
 package gvk_compliance
 
 import (
+	"context"
+
 	policyApi "github.com/dsx-ai-factory/run-ai/runai-clients/policy-service-client/generated"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -115,72 +117,52 @@ var _ = Describe("selector_dependency", func() {
 		})
 	})
 
-	Describe("CollectDependencies", func() {
-		It("returns empty for rules without SET/DEFAULT enforcements", func() {
-			reqEnforcement := policyApi.NewPolicyEnforcementRequired()
-			reqEnforcement.SetRequired(true)
-			rules := []ResolvedRule{
-				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
-					SpecSelector: "sel1",
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementRequired: reqEnforcement},
-					},
-				}},
-			}
-			specSelectors := map[string]policyApi.BreakdownSpecSelector{
-				"sel1": *newSpecSelectorWithDependency(".", "parent", "child"),
-			}
-			deps := CollectDependencies(rules, specSelectors)
-			Expect(deps).To(BeEmpty())
-		})
+	It("skips dependency paths for validation-only rules", func() {
+		reqEnforcement := policyApi.NewPolicyEnforcementRequired()
+		reqEnforcement.SetRequired(true)
+		rules := []ResolvedRule{
+			{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
+				SpecSelector: "sel1",
+				Enforcements: []policyApi.PolicyRuleEnforcement{
+					{PolicyEnforcementRequired: reqEnforcement},
+				},
+			}},
+		}
+		specSelectors := map[string]policyApi.BreakdownSpecSelector{
+			"sel1": *newSpecSelectorWithDependency(".", "", "child"),
+		}
+		manifest := map[string]any{}
+		errs := RunRulesWithDependencies(context.Background(), manifest, rules, specSelectors, 0, []int{CycleSetValues})
+		Expect(errs).To(BeEmpty())
+		Expect(manifest).To(BeEmpty())
+	})
 
-		It("collects dependencies for SET enforcements", func() {
+	Describe("collectWriterDependencies", func() {
+		It("collects a nested selector path", func() {
 			rules := []ResolvedRule{
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector: "templateMeta",
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementSet: &policyApi.PolicyEnforcementSet{}},
-					},
 				}},
 			}
 			specSelectors := map[string]policyApi.BreakdownSpecSelector{
 				"templateMeta": *newSpecSelectorWithDependency(".spec.template.metadata", "", "spec.template.metadata"),
 			}
-			deps := CollectDependencies(rules, specSelectors)
+			deps := collectWriterDependencies(rules, specSelectors)
 			Expect(deps).To(HaveLen(1))
 			Expect(deps[0].Name).To(Equal("templateMeta"))
 			Expect(deps[0].ElementPath).To(Equal([]string{"spec", "template", "metadata"}))
-		})
-
-		It("collects dependencies for DEFAULT enforcements", func() {
-			rules := []ResolvedRule{
-				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
-					SpecSelector: "nested",
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementDefault: &policyApi.PolicyEnforcementDefault{}},
-					},
-				}},
-			}
-			specSelectors := map[string]policyApi.BreakdownSpecSelector{
-				"nested": *newSpecSelectorWithDependency(".spec.nested", "", "spec.nested"),
-			}
-			deps := CollectDependencies(rules, specSelectors)
-			Expect(deps).To(HaveLen(1))
 		})
 
 		It("skips selectors without dependencies", func() {
 			rules := []ResolvedRule{
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector: "root",
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementSet: &policyApi.PolicyEnforcementSet{}},
-					},
 				}},
 			}
 			specSelectors := map[string]policyApi.BreakdownSpecSelector{
 				"root": {Query: ptrString(".")},
 			}
-			deps := CollectDependencies(rules, specSelectors)
+			deps := collectWriterDependencies(rules, specSelectors)
 			Expect(deps).To(BeEmpty())
 		})
 
@@ -189,16 +171,10 @@ var _ = Describe("selector_dependency", func() {
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector:   "containerMeta",
 					SelectorParams: map[string]any{"containerName": "worker"},
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementSet: &policyApi.PolicyEnforcementSet{}},
-					},
 				}},
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector:   "containerMeta",
 					SelectorParams: map[string]any{"containerName": "main"},
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementSet: &policyApi.PolicyEnforcementSet{}},
-					},
 				}},
 			}
 			specSelectors := map[string]policyApi.BreakdownSpecSelector{
@@ -209,7 +185,7 @@ var _ = Describe("selector_dependency", func() {
 				),
 				"containerByName": {Query: ptrString(`.spec.containers[] | select(.name == $ARGS.named.containerName)`)},
 			}
-			deps := CollectDependencies(rules, specSelectors)
+			deps := collectWriterDependencies(rules, specSelectors)
 			// Should collect TWO dependencies - one for each param variation
 			Expect(deps).To(HaveLen(2))
 			// Verify both param sets are captured
@@ -227,16 +203,10 @@ var _ = Describe("selector_dependency", func() {
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector:   "containerMeta",
 					SelectorParams: map[string]any{"containerName": "worker"},
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementSet: &policyApi.PolicyEnforcementSet{}},
-					},
 				}},
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector:   "containerMeta",
 					SelectorParams: map[string]any{"containerName": "worker"}, // same params
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementDefault: &policyApi.PolicyEnforcementDefault{}},
-					},
 				}},
 			}
 			specSelectors := map[string]policyApi.BreakdownSpecSelector{
@@ -247,7 +217,7 @@ var _ = Describe("selector_dependency", func() {
 				),
 				"containerByName": {Query: ptrString(`.spec.containers[] | select(.name == $ARGS.named.containerName)`)},
 			}
-			deps := CollectDependencies(rules, specSelectors)
+			deps := collectWriterDependencies(rules, specSelectors)
 			// Should collect only ONE dependency - same selector with same params
 			Expect(deps).To(HaveLen(1))
 		})
@@ -257,9 +227,6 @@ var _ = Describe("selector_dependency", func() {
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector:   "serviceMeta",
 					SelectorParams: map[string]any{"serviceName": "api-server"},
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementSet: &policyApi.PolicyEnforcementSet{}},
-					},
 				}},
 			}
 			specSelectors := map[string]policyApi.BreakdownSpecSelector{
@@ -270,7 +237,7 @@ var _ = Describe("selector_dependency", func() {
 				),
 				"serviceByName": {Query: ptrString(`.spec.services[] | select(.name == $ARGS.named.serviceName)`)},
 			}
-			deps := CollectDependencies(rules, specSelectors)
+			deps := collectWriterDependencies(rules, specSelectors)
 			Expect(deps).To(HaveLen(1))
 			Expect(deps[0].SelectorParams).To(HaveKeyWithValue("serviceName", "api-server"))
 		})
@@ -281,9 +248,6 @@ var _ = Describe("selector_dependency", func() {
 			rules := []ResolvedRule{
 				{rule: &policyApi.EffectiveRulesEffectiveRulesInner{
 					SpecSelector: "leafSelector",
-					Enforcements: []policyApi.PolicyRuleEnforcement{
-						{PolicyEnforcementSet: &policyApi.PolicyEnforcementSet{}},
-					},
 				}},
 			}
 			specSelectors := map[string]policyApi.BreakdownSpecSelector{
@@ -303,7 +267,7 @@ var _ = Describe("selector_dependency", func() {
 					"spec.level1",
 				),
 			}
-			deps := CollectDependencies(rules, specSelectors)
+			deps := collectWriterDependencies(rules, specSelectors)
 			// Should collect all 3: rootSelector, midSelector, leafSelector
 			Expect(deps).To(HaveLen(3))
 

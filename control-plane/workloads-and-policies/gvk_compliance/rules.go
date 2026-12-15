@@ -123,23 +123,25 @@ func ResolveRules(pol *policyApi.GetGvkPolicyResp) []ResolvedRule {
 	return resolved
 }
 
-func RunRules(_ context.Context, manifest map[string]any, rules []ResolvedRule, maxErrors int, cycles []int) []*policyApi.Error {
-	return RunRulesWithDependencies(manifest, rules, nil, maxErrors, cycles)
+func RunRules(ctx context.Context, manifest map[string]any, rules []ResolvedRule, maxErrors int, cycles []int) []*policyApi.Error {
+	return RunRulesWithDependencies(ctx, manifest, rules, nil, maxErrors, cycles)
 }
 
 // RunRulesWithDependencies runs policy rules with spec selector dependency resolution.
 // When specSelectors is provided and cycles includes CycleSetValues, this ensures
-// that dependency paths exist in the manifest before running SET/DEFAULT enforcements.
-func RunRulesWithDependencies(manifest map[string]any, rules []ResolvedRule, specSelectors map[string]policyApi.BreakdownSpecSelector, maxErrors int, cycles []int) []*policyApi.Error {
+// that dependency paths exist before running rules that write SET or DEFAULT values.
+func RunRulesWithDependencies(ctx context.Context, manifest map[string]any, rules []ResolvedRule, specSelectors map[string]policyApi.BreakdownSpecSelector, maxErrors int, cycles []int) []*policyApi.Error {
 	var errors []*policyApi.Error
 
 	// Ensure dependency paths before the SET cycle
 	dependenciesEnsured := false
 
 	for _, cycle := range cycles {
-		// Ensure dependencies just before the SET cycle
+		var prepared []preparedRuleCycle
 		if cycle == CycleSetValues && !dependenciesEnsured && specSelectors != nil {
-			if depErr := ensureDependenciesForRules(manifest, rules, specSelectors); depErr != nil {
+			var depErr *policyApi.Error
+			prepared, depErr = prepareSetCycle(manifest, rules, specSelectors)
+			if depErr != nil {
 				errors = append(errors, depErr)
 				// Continue with other cycles - dependency errors don't block validation
 			}
@@ -150,8 +152,13 @@ func RunRulesWithDependencies(manifest map[string]any, rules []ResolvedRule, spe
 			if maxErrors > 0 && len(errors) >= maxErrors {
 				return errors
 			}
-			rule := &rules[i]
-			if apiErr := RunRuleCycle(manifest, rule, cycle); apiErr != nil {
+			var apiErr *policyApi.Error
+			if prepared != nil {
+				apiErr = prepared[i].applyEnforcements(manifest)
+			} else {
+				apiErr = RunRuleCycle(ctx, manifest, &rules[i], cycle)
+			}
+			if apiErr != nil {
 				errors = append(errors, policyApi.NewError(apiErr.Code, apiErr.Message))
 			}
 		}
@@ -160,10 +167,10 @@ func RunRulesWithDependencies(manifest map[string]any, rules []ResolvedRule, spe
 	return errors
 }
 
-// ensureDependenciesForRules builds and ensures all spec selector dependency paths.
+// ensureWriterDependencies creates the selector paths needed by value writers.
 // Returns an error if there's a cycle in the dependency graph (mapping configuration error).
-func ensureDependenciesForRules(manifest map[string]any, rules []ResolvedRule, specSelectors map[string]policyApi.BreakdownSpecSelector) *policyApi.Error {
-	deps := CollectDependencies(rules, specSelectors)
+func ensureWriterDependencies(manifest map[string]any, writers []ResolvedRule, specSelectors map[string]policyApi.BreakdownSpecSelector) *policyApi.Error {
+	deps := collectWriterDependencies(writers, specSelectors)
 	if len(deps) == 0 {
 		return nil
 	}
@@ -178,35 +185,70 @@ func ensureDependenciesForRules(manifest map[string]any, rules []ResolvedRule, s
 	return nil
 }
 
+// Prepare writes before creating any selector paths. The same enforcements
+// then run after the dependencies have been created in graph order.
+func prepareSetCycle(manifest map[string]any, rules []ResolvedRule, specSelectors map[string]policyApi.BreakdownSpecSelector) ([]preparedRuleCycle, *policyApi.Error) {
+	prepared := make([]preparedRuleCycle, len(rules))
+	var writers []ResolvedRule
+	for i := range rules {
+		execution := prepareRuleCycle(&rules[i], CycleSetValues)
+		prepared[i] = execution
+		for _, enforcement := range execution.enforcements {
+			if _, writesValue := enforcement.(*SetEnforcement); writesValue {
+				writers = append(writers, rules[i])
+				break
+			}
+		}
+	}
+
+	return prepared, ensureWriterDependencies(manifest, writers, specSelectors)
+}
+
+type preparedRuleCycle struct {
+	rule         *ResolvedRule
+	enforcements []Enforcement
+}
+
 // RunRuleCycle runs a single rule for the given cycle against the workload.
 // It returns the first *policyApi.Error encountered (if any); once an error is
 // produced, the remaining items/enforcements of this rule in this cycle are
 // skipped, and the caller moves on to the next rule.
-func RunRuleCycle(manifest map[string]any, rule *ResolvedRule, cycle int) *policyApi.Error {
+func RunRuleCycle(_ context.Context, manifest map[string]any, rule *ResolvedRule, cycle int) *policyApi.Error {
+	return prepareRuleCycle(rule, cycle).applyEnforcements(manifest)
+}
+
+// prepareRuleCycle builds each enforcement once per rule and cycle so it can
+// keep state across selector matches. The SET cycle also reuses these
+// enforcements after creating selector dependency paths.
+func prepareRuleCycle(rule *ResolvedRule, cycle int) preparedRuleCycle {
 	relevantEnforcements := enforcementsOfCycle(cycle, *rule)
-	if len(relevantEnforcements) == 0 {
+	concreteEnforcements := make([]Enforcement, 0, len(relevantEnforcements))
+
+	for _, enforcement := range relevantEnforcements {
+		concrete := newEnforcement(enforcement)
+		if concrete == nil {
+			LogBrokenRule(rule.rule, "unknown enforcement type on field %s", rule.rule.Field)
+			continue
+		}
+		concreteEnforcements = append(concreteEnforcements, concrete)
+	}
+	return preparedRuleCycle{rule: rule, enforcements: concreteEnforcements}
+}
+
+// applyEnforcements applies the prepared actions to each selector match.
+// After all matches, finalizers can check constraints such as item counts.
+func (execution preparedRuleCycle) applyEnforcements(manifest map[string]any) *policyApi.Error {
+	if len(execution.enforcements) == 0 {
 		return nil
 	}
 
+	rule := execution.rule
 	argsValue := map[string]any{}
 	if rule.rule.SelectorParams != nil {
 		argsValue["named"] = rule.rule.SelectorParams
 	}
 
 	fieldName := rule.rule.Field
-
-	// Build concrete enforcements once per rule/cycle so stateful enforcements
-	// (e.g. min, max) can accumulate across items.
-	concreteEnforcements := make([]Enforcement, 0, len(relevantEnforcements))
-
-	for _, enforcement := range relevantEnforcements {
-		concrete := newEnforcement(enforcement)
-		if concrete == nil {
-			LogBrokenRule(rule.rule, "unknown enforcement type on field %s", fieldName)
-			continue
-		}
-		concreteEnforcements = append(concreteEnforcements, concrete)
-	}
 
 	iter := newPathTrackingIter(rule.compiledQuery, rule.pathQuery, manifest, argsValue)
 	for {
@@ -218,16 +260,14 @@ func RunRuleCycle(manifest map[string]any, rule *ResolvedRule, cycle int) *polic
 			return policyApi.NewError(http.StatusInternalServerError, fmt.Sprintf("failed to apply policy: %v", err.Error()))
 		}
 
-		for _, enforcement := range concreteEnforcements {
+		for _, enforcement := range execution.enforcements {
 			if apiErr := enforcement.Exec(fieldName, rule, selectorPath, v); apiErr != nil {
 				return apiErr
 			}
 		}
 	}
 
-	// After the item iteration each enforcement may finalize (e.g. MinItems
-	// validates the accumulated count against its minimum).
-	for _, enforcement := range concreteEnforcements {
+	for _, enforcement := range execution.enforcements {
 		finalizable, ok := enforcement.(FinalizableEnforcement)
 		if !ok {
 			continue
