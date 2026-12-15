@@ -1,0 +1,27 @@
+errors:
+- code: 400
+  message: 'field runAsUser: fromTheImage must select a pod spec or container in the
+    manifest'
+policy:
+  effectiveRules:
+  - enforcements:
+    - set:
+        fromTheImage: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: allContainers
+  workloadType:
+    group: ""
+    kind: Pod
+    version: v1
+workload:
+  apiVersion: v1
+  kind: Pod
+  spec:
+    containers:
+    - name: main
+      securityContext:
+        runAsUser: 1001
+    - name: copy
+    securityContext:
+      runAsUser: 1000

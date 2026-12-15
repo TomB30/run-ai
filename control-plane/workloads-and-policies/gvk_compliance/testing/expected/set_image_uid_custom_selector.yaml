@@ -1,0 +1,72 @@
+policy:
+  effectiveRules:
+  - enforcements:
+    - set:
+        value:
+          runAsUser: 1000
+    field: securityContext
+    sourceOfRule: null
+    specSelector: allPodSpecs
+  - enforcements:
+    - set:
+        fromTheImage: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: matchingInitContainers
+  - enforcements:
+    - default:
+        value:
+          readOnlyRootFilesystem: true
+          runAsUser: 3333
+    field: securityContext
+    sourceOfRule: null
+    specSelector: allInitContainers
+  workloadType:
+    group: nvidia.com
+    kind: DynamoGraphDeployment
+    version: v1alpha1
+workload:
+  apiVersion: nvidia.com/v1alpha1
+  kind: DynamoGraphDeployment
+  spec:
+    services:
+      a-decoy:
+        extraPodSpec:
+          initContainers:
+          - args:
+            - .initContainers[]?
+            command:
+            - ignored
+            name: plain
+            securityContext:
+              readOnlyRootFilesystem: true
+              runAsUser: 3333
+          - args:
+            - 'quote: " nested: .initContainers[]? | to_entries[] | .value'
+            name: interpolated
+            securityContext:
+              readOnlyRootFilesystem: true
+              runAsUser: 3333
+          securityContext:
+            runAsUser: 1000
+      b-selected:
+        extraPodSpec:
+          containers:
+          - name: app
+            securityContext:
+              runAsUser: 1000
+          initContainers:
+          - args:
+            - (.initContainers // [])[]?
+            name: plain
+            securityContext:
+              readOnlyRootFilesystem: true
+          - args:
+            - 'quote: " nested: (.initContainers // [])[]? | to_entries[] | .value'
+            name: interpolated
+            securityContext:
+              readOnlyRootFilesystem: true
+          mainContainer:
+            securityContext:
+              runAsUser: 1000
+          securityContext: {}

@@ -214,7 +214,7 @@ var dynamoGraphDeploymentV1alpha1Config = gvkConfig{
 	inputDir:   "testing/inputs/nvidia_com_DynamoGraphDeployment_v1alpha1",
 	schemaPath: "testing/crd/dynamographdeployment_nvidia_com_v1alpha1_openapi.json",
 	schemaName: schemaNameDynamoGraphDeploymentV1a1,
-	caseNames:  []string{"workload", "service", "container", "parameterized-dependency"},
+	caseNames:  []string{"workload", "service", "container", "parameterized-dependency", "uid-gid-from-image"},
 }
 
 var dynamoGraphDeploymentV1beta1Config = gvkConfig{

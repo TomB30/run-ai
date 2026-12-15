@@ -1,0 +1,56 @@
+policy:
+  effectiveRules:
+    - field: runAsUser
+      specSelector: allMainContainers
+      enforcements:
+        - set: {fromTheImage: uid}
+    - field: runAsUser
+      specSelector: allInitContainers
+      enforcements:
+        - set: {fromTheImage: uid}
+    - field: runAsGroup
+      specSelector: allInitContainers
+      enforcements:
+        - set: {fromTheImage: gid}
+    - field: supplementalGroups
+      specSelector: allPodSpecs
+      enforcements:
+        - set: {fromTheImage: supplementalGroups}
+  breakdown:
+    specSelectors:
+      allMainContainers:
+        query: .spec.services | to_entries[] | .value.extraPodSpec.mainContainer | select(.)
+      allInitContainers:
+        query: .spec.services | to_entries[] | .value.extraPodSpec | select(.) | (.initContainers // [])[]?
+      allPodSpecs:
+        query: .spec.services | to_entries[] | .value.extraPodSpec | select(.)
+    fields:
+      runAsUser:
+        - specSelectors: [allMainContainers, allInitContainers]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+      runAsGroup:
+        - specSelectors: [allInitContainers]
+          specRef: securityContext.runAsGroup
+          formatter: {builtin: KeyValue}
+      supplementalGroups:
+        - specSelectors: [allPodSpecs]
+          specRef: securityContext.supplementalGroups
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: nvidia.com/v1alpha1
+  kind: DynamoGraphDeployment
+  spec:
+    services:
+      frontend:
+        extraPodSpec:
+          securityContext: {runAsUser: 2000, runAsGroup: 2001}
+          initContainers: [{name: init}]
+      missing-context:
+        extraPodSpec:
+          mainContainer: {image: worker}
+      worker:
+        extraPodSpec:
+          securityContext: {runAsUser: 1000, supplementalGroups: [3000]}
+          mainContainer:
+            securityContext: {runAsUser: 1001}

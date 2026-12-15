@@ -6,7 +6,9 @@
 package main
 
 import (
+	"context"
 	"flag"
+	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-and-policies/clients/policies"
@@ -24,6 +26,7 @@ import (
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/config"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/logging"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/metrics"
+	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaictx"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaidb"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaihttp"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaipubsub"
@@ -31,10 +34,12 @@ import (
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/tracing"
 
 	_ "github.com/dsx-ai-factory/run-ai/runai-common-packages/fips"
+	"github.com/rs/zerolog"
 )
 
 func init() {
-	logging.Init(nil)
+	logger := logging.Init(nil).(*logging.ConsoleLogger)
+	logger.Logger = logger.Logger.Hook(zerolog.HookFunc(omitUserGroupValuesFromLogs))
 	if _, err := metrics.Init(nil); err != nil {
 		logging.Errorf("Failed to initialize metrics: %v", err)
 	}
@@ -96,4 +101,18 @@ func main() {
 		router.CreateRouter(),
 		nil,
 	)
+}
+
+func omitUserGroupValuesFromLogs(event *zerolog.Event, level zerolog.Level, message string) {
+	// conjungo logs the previous and replacement values of every merged key.
+	if level == zerolog.DebugLevel && strings.HasPrefix(message, "MERGE key ") {
+		event.Discard()
+		return
+	}
+
+	// Scope the redaction to logging so policy still sees the request claims.
+	ctx := event.GetCtx()
+	if runaictx.GetField(ctx, runaictx.CfSupplementalGroups) != nil {
+		event.Ctx(context.WithValue(ctx, runaictx.CfSupplementalGroups, nil))
+	}
 }

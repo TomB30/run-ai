@@ -1,0 +1,57 @@
+policy:
+  effectiveRules:
+  - enforcements:
+    - set:
+        fromTheImage: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: containerWithExplicitUID
+  - enforcements:
+    - set:
+        fromTheImage: gid
+    field: runAsGroup
+    sourceOfRule: null
+    specSelector: podSpec
+  - enforcements:
+    - set:
+        fromTheImage: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: podSpec
+  - enforcements:
+    - set:
+        fromTheImage: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: absentPodSpec
+  - enforcements:
+    - default:
+        value: 3333
+    field: runAsGroup
+    sourceOfRule: null
+    specSelector: allContainers
+  workloadType:
+    group: ""
+    kind: Pod
+    version: v1
+workload:
+  apiVersion: v1
+  kind: Pod
+  spec:
+    containers:
+    - name: main
+      securityContext:
+        readOnlyRootFilesystem: true
+    - name: sidecar
+      securityContext:
+        runAsUser: 1000
+    ephemeralContainers:
+    - name: debug
+      securityContext:
+        runAsUser: 1000
+    initContainers:
+    - name: init
+      securityContext:
+        runAsUser: 1002
+    securityContext:
+      runAsNonRoot: true

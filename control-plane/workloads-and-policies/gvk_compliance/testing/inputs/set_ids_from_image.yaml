@@ -1,0 +1,66 @@
+policy:
+  effectiveRules:
+    - field: runAsUser
+      specSelector: containerWithExplicitUID
+      enforcements:
+        - set: {fromTheImage: uid}
+    - field: runAsGroup
+      specSelector: podSpec
+      enforcements:
+        - set: {fromTheImage: gid}
+    - field: supplementalGroups
+      specSelector: podSpec
+      enforcements:
+        - set: {fromTheImage: supplementalGroups}
+    - field: supplementalGroups
+      specSelector: absentPodSpec
+      enforcements:
+        - set: {fromTheImage: supplementalGroups}
+    - field: runAsGroup
+      specSelector: allContainers
+      enforcements:
+        - default: {value: 3333}
+  breakdown:
+    specSelectors:
+      containerWithExplicitUID:
+        query: .spec.containers[] | select(.securityContext.runAsUser == 1000)
+      podSpec:
+        query: .spec
+      allContainers:
+        query: .spec.containers[]
+      absentPodSpec:
+        query: .spec.missing.template.spec
+        dependency: {path: spec.missing.template.spec}
+    fields:
+      runAsUser:
+        - specSelectors: [containerWithExplicitUID]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+      runAsGroup:
+        - specSelectors: [podSpec, allContainers]
+          specRef: securityContext.runAsGroup
+          formatter: {builtin: KeyValue}
+      supplementalGroups:
+        - specSelectors: [podSpec, absentPodSpec]
+          specRef: securityContext.supplementalGroups
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: v1
+  kind: Pod
+  spec:
+    securityContext:
+      runAsUser: 1000
+      runAsGroup: 2000
+      supplementalGroups: [3000]
+      fsGroup: 4000
+      supplementalGroupsPolicy: Strict
+      runAsNonRoot: true
+    containers:
+      - name: main
+        securityContext: {runAsUser: 1000, runAsGroup: 2001, readOnlyRootFilesystem: true}
+      - name: sidecar
+    initContainers:
+      - name: init
+        securityContext: {runAsUser: 1002, runAsGroup: 2002}
+    ephemeralContainers:
+      - name: debug

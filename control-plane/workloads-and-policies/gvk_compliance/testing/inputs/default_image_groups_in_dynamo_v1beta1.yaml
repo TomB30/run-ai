@@ -1,0 +1,39 @@
+policy:
+  effectiveRules:
+    - field: supplementalGroups
+      specSelector: allPodSpecs
+      enforcements:
+        - default: {fromTheImage: supplementalGroups}
+  breakdown:
+    specSelectors:
+      allPodSpecs:
+        query: >-
+          .spec.components[]?
+          | if any(.roles[]?; .podTemplate != null) then .roles[]? else . end
+          | .podTemplate.spec | select(.)
+    fields:
+      supplementalGroups:
+        - specSelectors: [allPodSpecs]
+          specRef: securityContext.supplementalGroups
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: nvidia.com/v1beta1
+  kind: DynamoGraphDeployment
+  spec:
+    backendFramework: vllm
+    components:
+      - name: missing-context
+        type: worker
+        podTemplate:
+          spec:
+            containers: [{name: main, image: worker}]
+      - name: explicit-context
+        type: worker
+        podTemplate:
+          spec:
+            containers: [{name: main, image: worker}]
+            securityContext:
+              runAsGroup: 2000
+              fsGroup: 4000
+              supplementalGroups: [5000]
+              supplementalGroupsPolicy: Strict

@@ -1,0 +1,69 @@
+policy:
+  effectiveRules:
+    - field: runAsUser
+      specSelector: podWithoutSidecarUID
+      allowOverride: false
+      enforcements:
+        - set: {fromIdpToken: uid}
+    - field: runAsGroup
+      specSelector: podSpec
+      enforcements:
+        - set: {fromIdpToken: gid}
+    - field: supplementalGroups
+      specSelector: podSpec
+      enforcements:
+        - set: {fromIdpToken: supplementalGroups}
+    - field: runAsUser
+      specSelector: allContainers
+      enforcements:
+        - default: {value: 3333}
+    - field: supplementalGroups
+      specSelector: podSecurityContext
+      enforcements:
+        - default: {value: [3333]}
+  breakdown:
+    specSelectors:
+      podSpec:
+        query: .spec
+      podWithoutSidecarUID:
+        query: .spec | select(.containers[] | select(.name == "sidecar") | .securityContext.runAsUser == null)
+      podSecurityContext:
+        query: .spec.securityContext
+      allContainers:
+        query: .spec.containers[]
+    fields:
+      runAsUser:
+        - specSelectors: [podWithoutSidecarUID, allContainers]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+      runAsGroup:
+        - specSelectors: [podSpec]
+          specRef: securityContext.runAsGroup
+          formatter: {builtin: KeyValue}
+      supplementalGroups:
+        - specSelectors: [podSpec]
+          specRef: securityContext.supplementalGroups
+          formatter:
+            setExpr: >-
+              {securityContext: {supplementalGroups: $ARGS.named.value}, imagePullSecrets: [{name: "policy"}]},
+              {securityContext: {fsGroup: 4444, supplementalGroupsPolicy: "Merge"}}
+        - specSelectors: [podSecurityContext]
+          specRef: supplementalGroups
+          formatter:
+            setExpr: '{supplementalGroups: $ARGS.named.value, fsGroup: 3333, supplementalGroupsPolicy: "Merge"}'
+workload:
+  apiVersion: v1
+  kind: Pod
+  spec:
+    securityContext: {runAsUser: 10, runAsGroup: 20, supplementalGroups: [30], fsGroup: 7000, supplementalGroupsPolicy: Merge}
+    imagePullSecrets: [{name: existing}]
+    containers:
+      - name: app
+        securityContext: {runAsUser: 11, runAsGroup: 21, readOnlyRootFilesystem: true}
+      - name: sidecar
+    initContainers:
+      - name: init
+        securityContext: {runAsUser: 0, runAsGroup: 0}
+    ephemeralContainers:
+      - name: debug
+        securityContext: {runAsUser: 12, runAsGroup: 22}

@@ -1,0 +1,28 @@
+policy:
+  effectiveRules:
+    - field: initContainers
+      specSelector: allWorkerPods
+      enforcements:
+        - set:
+            value: [{name: setup, image: busybox, securityContext: {runAsUser: 2000}}]
+    - field: runAsUser
+      specSelector: chosenPod
+      enforcements: [{set: {fromTheImage: uid}}]
+  breakdown:
+    specSelectors:
+      allWorkerPods: {query: '.spec.workerGroupSpecs[].template.spec'}
+      chosenPod: {query: '.spec.workerGroupSpecs[] | select(.groupName == "chosen") | .template.spec'}
+    fields:
+      initContainers:
+        - {specSelectors: [allWorkerPods], specRef: initContainers, formatter: {builtin: KeyValue}}
+      runAsUser:
+        - {specSelectors: [chosenPod], specRef: securityContext.runAsUser, formatter: {builtin: KeyValue}}
+workload:
+  apiVersion: ray.io/v1
+  kind: RayCluster
+  spec:
+    workerGroupSpecs:
+      - groupName: chosen
+        template: {spec: {containers: [{name: ray-worker, image: rayproject/ray}]}}
+      - groupName: untouched
+        template: {spec: {containers: [{name: ray-worker, image: rayproject/ray}]}}

@@ -1,0 +1,35 @@
+policy:
+  effectiveRules:
+  - enforcements:
+    - set:
+        fromTheImage: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: allPodSpecs
+  workloadType:
+    group: nvidia.com
+    kind: DynamoGraphDeployment
+    version: v1beta1
+workload:
+  apiVersion: nvidia.com/v1beta1
+  kind: DynamoGraphDeployment
+  spec:
+    backendFramework: vllm
+    components:
+    - name: missing-context
+      podTemplate:
+        spec:
+          containers:
+          - image: worker
+            name: main
+          securityContext: {}
+      type: worker
+    - name: explicit-context
+      podTemplate:
+        spec:
+          containers:
+          - image: worker
+            name: main
+          securityContext:
+            runAsGroup: 2000
+      type: worker

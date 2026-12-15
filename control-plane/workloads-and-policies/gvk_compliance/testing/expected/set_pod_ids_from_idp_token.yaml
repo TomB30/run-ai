@@ -1,0 +1,62 @@
+policy:
+  effectiveRules:
+  - allowOverride: false
+    enforcements:
+    - set:
+        fromIdpToken: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: podWithoutSidecarUID
+  - enforcements:
+    - set:
+        fromIdpToken: gid
+    field: runAsGroup
+    sourceOfRule: null
+    specSelector: podSpec
+  - enforcements:
+    - set:
+        fromIdpToken: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: podSpec
+  - enforcements:
+    - default:
+        value: 3333
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: allContainers
+  - enforcements:
+    - default:
+        value:
+        - 3333
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: podSecurityContext
+  workloadType:
+    group: ""
+    kind: Pod
+    version: v1
+workload:
+  apiVersion: v1
+  kind: Pod
+  spec:
+    containers:
+    - name: app
+      securityContext:
+        readOnlyRootFilesystem: true
+    - name: sidecar
+    ephemeralContainers:
+    - name: debug
+      securityContext: {}
+    imagePullSecrets:
+    - name: existing
+    - name: policy
+    initContainers:
+    - name: init
+      securityContext: {}
+    securityContext:
+      runAsGroup: 2000
+      runAsUser: 1000
+      supplementalGroups:
+      - 3000
+      supplementalGroupsPolicy: Strict

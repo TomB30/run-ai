@@ -1,0 +1,80 @@
+policy:
+  effectiveRules:
+  - enforcements:
+    - default:
+        fromTheImage: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: selectedContainers
+  - enforcements:
+    - default:
+        fromTheImage: gid
+    field: runAsGroup
+    sourceOfRule: null
+    specSelector: podSpecs
+  - enforcements:
+    - default:
+        fromTheImage: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: podSpecs
+  - enforcements:
+    - default:
+        fromTheImage: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: absentPodSpec
+  - enforcements:
+    - default:
+        value: 9100
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: containersWithoutUID
+  - enforcements:
+    - default:
+        value: 9200
+    field: runAsGroup
+    sourceOfRule: null
+    specSelector: containersWithoutGID
+  - enforcements:
+    - default:
+        value: 9201
+    field: runAsGroup
+    sourceOfRule: null
+    specSelector: podsWithoutGID
+  - enforcements:
+    - default:
+        value:
+        - 9300
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: podSpecs
+  workloadType:
+    group: ""
+    kind: PodList
+    version: v1
+workload:
+  apiVersion: v1
+  items:
+  - metadata:
+      name: submitted
+    spec:
+      containers:
+      - name: inherited
+      - name: explicit
+        securityContext:
+          runAsUser: 0
+      securityContext:
+        runAsGroup: 2001
+        runAsUser: 1001
+        supplementalGroups: []
+  - metadata:
+      name: fallback
+    spec:
+      containers:
+      - name: selected
+      - name: unselected
+        securityContext:
+          runAsGroup: 2200
+          runAsUser: 9100
+  kind: PodList

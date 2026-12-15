@@ -1,0 +1,49 @@
+apiVersion: nvidia.com/v1alpha1
+kind: DynamoGraphDeployment
+metadata:
+  name: test-dynamo
+  namespace: default
+spec:
+  backendFramework: vllm
+  services:
+    service-a:
+      componentType: worker
+      extraPodSpec:
+        containers:
+        - image: placeholder-a
+          name: main
+          securityContext:
+            runAsGroup: 2000
+        initContainers:
+        - image: placeholder-a
+          name: init
+          securityContext:
+            runAsUser: 1000
+        mainContainer:
+          securityContext:
+            runAsGroup: 2000
+            runAsUser: 1000
+        securityContext: {}
+      replicas: 1
+    service-b:
+      componentType: router
+      extraPodSpec:
+        containers:
+        - image: placeholder-b
+          name: main
+          securityContext:
+            runAsGroup: 2000
+        initContainers:
+        - image: placeholder-b
+          name: init
+          securityContext:
+            runAsUser: 1000
+        mainContainer:
+          securityContext:
+            runAsGroup: 2000
+            runAsUser: 1000
+        securityContext: {}
+      replicas: 2
+    service-c:
+      componentType: inference
+      replicas: 1

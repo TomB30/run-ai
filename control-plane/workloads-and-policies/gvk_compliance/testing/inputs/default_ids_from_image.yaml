@@ -1,0 +1,82 @@
+policy:
+  effectiveRules:
+    - field: runAsUser
+      specSelector: selectedContainers
+      enforcements:
+        - default: {fromTheImage: uid}
+    - field: runAsGroup
+      specSelector: podSpecs
+      enforcements:
+        - default: {fromTheImage: gid}
+    - field: supplementalGroups
+      specSelector: podSpecs
+      enforcements:
+        - default: {fromTheImage: supplementalGroups}
+    - field: supplementalGroups
+      specSelector: absentPodSpec
+      enforcements:
+        - default: {fromTheImage: supplementalGroups}
+    - field: runAsUser
+      specSelector: containersWithoutUID
+      enforcements:
+        - default: {value: 9100}
+    - field: runAsGroup
+      specSelector: containersWithoutGID
+      enforcements:
+        - default: {value: 9200}
+    - field: runAsGroup
+      specSelector: podsWithoutGID
+      enforcements:
+        - default: {value: 9201}
+    - field: supplementalGroups
+      specSelector: podSpecs
+      enforcements:
+        - default: {value: [9300]}
+  breakdown:
+    specSelectors:
+      selectedContainers:
+        query: .items[].spec.containers[] | select(.name != "unselected")
+      containersWithoutUID:
+        query: .items[].spec.containers[] | select(.securityContext.runAsUser == null)
+      containersWithoutGID:
+        query: .items[].spec.containers[] | select(.securityContext.runAsGroup == null)
+      podSpecs:
+        query: .items[].spec
+      podsWithoutGID:
+        query: .items[].spec | select(.securityContext.runAsGroup == null)
+      absentPodSpec:
+        query: .optionalPodSpec
+        dependency: {path: optionalPodSpec}
+    fields:
+      runAsUser:
+        - specSelectors: [selectedContainers, containersWithoutUID]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+      runAsGroup:
+        - specSelectors: [podSpecs, podsWithoutGID, containersWithoutGID]
+          specRef: securityContext.runAsGroup
+          formatter: {builtin: KeyValue}
+      supplementalGroups:
+        - specSelectors: [podSpecs, absentPodSpec]
+          specRef: securityContext.supplementalGroups
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: v1
+  kind: PodList
+  items:
+    - metadata: {name: submitted}
+      spec:
+        securityContext:
+          runAsUser: 1001
+          runAsGroup: 2001
+          supplementalGroups: []
+        containers:
+          - name: inherited
+          - name: explicit
+            securityContext: {runAsUser: 0}
+    - metadata: {name: fallback}
+      spec:
+        containers:
+          - name: selected
+          - name: unselected
+            securityContext: {runAsGroup: 2200}

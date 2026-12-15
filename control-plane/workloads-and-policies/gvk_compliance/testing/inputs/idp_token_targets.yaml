@@ -1,0 +1,72 @@
+policy:
+  effectiveRules:
+    - field: securityContext
+      specSelector: allContainers
+      enforcements: [{set: {value: {runAsUser: 2000}}}]
+    - field: runAsGroup
+      specSelector: selectedContainer
+      enforcements: [{default: {fromIdpToken: gid}}]
+    - field: runAsUser
+      specSelector: selectedContainer
+      enforcements: [{set: {fromIdpToken: uid}}]
+    - field: runAsUser
+      specSelector: selectedPod
+      enforcements: [{set: {fromIdpToken: uid}}]
+    - field: runAsUser
+      specSelector: detachedObjects
+      enforcements: [{set: {fromIdpToken: uid}}]
+    - field: supplementalGroups
+      specSelector: selectedContainer
+      enforcements: [{set: {fromIdpToken: supplementalGroups}}]
+    - field: supplementalGroups
+      specSelector: containerSecurityContext
+      enforcements: [{default: {fromIdpToken: supplementalGroups}}]
+  breakdown:
+    specSelectors:
+      allContainers:
+        query: .spec.services[].extraPodSpec.containers[]
+      selectedContainer:
+        query: .spec.services.container.extraPodSpec.containers[]
+      containerSecurityContext:
+        query: .spec.services.container.extraPodSpec.containers[].securityContext
+      selectedPod:
+        query: .spec.services.pod.extraPodSpec
+      detachedObjects:
+        query: >-
+          .spec.missingPodSpec,
+          (.spec.services.sibling.extraPodSpec.containers[]
+           | {name, securityContext: (.securityContext | {runAsUser})})
+    fields:
+      securityContext:
+        - specSelectors: [allContainers]
+          specRef: securityContext
+          formatter: {builtin: KeyValue}
+      runAsUser:
+        - specSelectors: [selectedContainer, selectedPod, detachedObjects]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+      runAsGroup:
+        - specSelectors: [selectedContainer]
+          specRef: securityContext.runAsGroup
+          formatter: {builtin: KeyValue}
+      supplementalGroups:
+        - specSelectors: [selectedContainer]
+          specRef: securityContext.supplementalGroups
+          formatter: {builtin: KeyValue}
+        - specSelectors: [containerSecurityContext]
+          specRef: supplementalGroups
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: nvidia.com/v1alpha1
+  kind: DynamoGraphDeployment
+  spec:
+    services:
+      container:
+        extraPodSpec:
+          containers: [{name: selected}]
+      pod:
+        extraPodSpec:
+          containers: [{name: inherits}]
+      sibling:
+        extraPodSpec:
+          containers: [{name: untouched}]

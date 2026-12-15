@@ -1,0 +1,44 @@
+errors:
+- code: 400
+  message: 'field runAsUser: fromTheImage requires a pod selector or an explicit sidecar-frontend
+    container to preserve inherited runAsUser'
+policy:
+  effectiveRules:
+  - enforcements:
+    - set:
+        fromTheImage: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: allInitContainers
+  workloadType:
+    group: nvidia.com
+    kind: DynamoGraphDeployment
+    version: v1alpha1
+workload:
+  apiVersion: nvidia.com/v1alpha1
+  kind: DynamoGraphDeployment
+  spec:
+    backendFramework: vllm
+    services:
+      a-safe:
+        componentType: worker
+        extraPodSpec:
+          initContainers:
+          - image: init
+            name: init
+          mainContainer:
+            image: worker
+          securityContext:
+            runAsUser: 1000
+      b-generated:
+        componentType: worker
+        extraPodSpec:
+          initContainers:
+          - image: init
+            name: init
+          mainContainer:
+            image: worker
+          securityContext:
+            runAsUser: 2000
+        frontendSidecar:
+          image: frontend

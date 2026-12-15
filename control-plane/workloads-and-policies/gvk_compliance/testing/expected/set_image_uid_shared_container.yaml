@@ -1,0 +1,48 @@
+policy:
+  effectiveRules:
+  - enforcements:
+    - set:
+        value:
+        - image: busybox
+          name: setup
+          securityContext:
+            runAsUser: 2000
+    field: initContainers
+    sourceOfRule: null
+    specSelector: allWorkerPods
+  - enforcements:
+    - set:
+        fromTheImage: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: chosenPod
+  workloadType:
+    group: ray.io
+    kind: RayCluster
+    version: v1
+workload:
+  apiVersion: ray.io/v1
+  kind: RayCluster
+  spec:
+    workerGroupSpecs:
+    - groupName: chosen
+      template:
+        spec:
+          containers:
+          - image: rayproject/ray
+            name: ray-worker
+          initContainers:
+          - image: busybox
+            name: setup
+            securityContext: {}
+    - groupName: untouched
+      template:
+        spec:
+          containers:
+          - image: rayproject/ray
+            name: ray-worker
+          initContainers:
+          - image: busybox
+            name: setup
+            securityContext:
+              runAsUser: 2000

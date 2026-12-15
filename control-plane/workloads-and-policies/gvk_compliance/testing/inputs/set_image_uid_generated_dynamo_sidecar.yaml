@@ -1,0 +1,34 @@
+policy:
+  effectiveRules:
+    - field: runAsUser
+      specSelector: allInitContainers
+      enforcements:
+        - set: {fromTheImage: uid}
+  breakdown:
+    specSelectors:
+      allInitContainers:
+        query: .spec.services | to_entries[] | .value.extraPodSpec | select(.) | (.initContainers // [])[]?
+    fields:
+      runAsUser:
+        - specSelectors: [allInitContainers]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: nvidia.com/v1alpha1
+  kind: DynamoGraphDeployment
+  spec:
+    backendFramework: vllm
+    services:
+      a-safe:
+        componentType: worker
+        extraPodSpec:
+          mainContainer: {image: worker}
+          initContainers: [{name: init, image: init}]
+          securityContext: {runAsUser: 1000}
+      b-generated:
+        componentType: worker
+        frontendSidecar: {image: frontend}
+        extraPodSpec:
+          mainContainer: {image: worker}
+          initContainers: [{name: init, image: init}]
+          securityContext: {runAsUser: 2000}

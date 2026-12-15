@@ -42,8 +42,7 @@ func selectorParamsKey(selectorName string, params map[string]any) string {
 	return selectorName + ":" + string(paramsJSON)
 }
 
-// collectWriterDependencies includes the full selector chain for each rule
-// selected as a value writer. Different selector parameters can create different paths.
+// Different selector parameters can create different dependency paths.
 func collectWriterDependencies(
 	writers []ResolvedRule,
 	specSelectors map[string]policyApi.BreakdownSpecSelector,

@@ -45,6 +45,26 @@ func newSetMergeOptions(overwrite bool, ak *RuntimeArrayKey) *conjungo.Options {
 	return options
 }
 
+// mergeSetValue replaces token groups without changing how other lists are merged.
+func mergeSetValue(target *any, source map[string]any, options *conjungo.Options, replaceGroups bool) error {
+	var groups []any
+	if replaceGroups {
+		security := securityContextOf(source)
+		if ids, ok := security[supplementalGroupsKey].([]any); ok {
+			groups = ids
+			delete(security, supplementalGroupsKey)
+		}
+	}
+	if err := conjungo.Merge(target, source, options); err != nil {
+		return err
+	}
+	if groups != nil {
+		object := (*target).(map[string]any)
+		securityContextOf(object)[supplementalGroupsKey] = groups
+	}
+	return nil
+}
+
 // arrayMergeByKey is a conjungo slice merge function that merges two arrays
 // element-wise by matching elements that share the same value at a specified
 // spec field. Elements present only in src are appended; when overwrite is true

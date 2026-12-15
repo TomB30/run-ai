@@ -1,0 +1,16 @@
+description: |
+  Use the image UID for app containers and the image GID for init containers
+  while keeping inherited overrides on the other containers in each service.
+effectiveRules:
+  - field: runAsUser
+    specSelector: allPodSpecs
+    enforcements: [{set: {value: 1000}}]
+  - field: runAsGroup
+    specSelector: allPodSpecs
+    enforcements: [{set: {value: 2000}}]
+  - field: runAsUser
+    specSelector: allAppContainers
+    enforcements: [{set: {fromTheImage: uid}}]
+  - field: runAsGroup
+    specSelector: allInitContainers
+    enforcements: [{set: {fromTheImage: gid}}]

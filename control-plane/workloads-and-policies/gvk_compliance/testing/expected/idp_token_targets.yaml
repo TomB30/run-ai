@@ -1,0 +1,82 @@
+errors:
+- code: 400
+  message: 'field runAsUser: fromIdpToken must select a pod spec or container in the
+    manifest'
+- code: 400
+  message: 'field supplementalGroups: fromIdpToken requires a pod selector for supplementalGroups'
+- code: 400
+  message: 'field supplementalGroups: fromIdpToken requires a pod selector for supplementalGroups'
+policy:
+  effectiveRules:
+  - enforcements:
+    - set:
+        value:
+          runAsUser: 2000
+    field: securityContext
+    sourceOfRule: null
+    specSelector: allContainers
+  - enforcements:
+    - default:
+        fromIdpToken: gid
+    field: runAsGroup
+    sourceOfRule: null
+    specSelector: selectedContainer
+  - enforcements:
+    - set:
+        fromIdpToken: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: selectedContainer
+  - enforcements:
+    - set:
+        fromIdpToken: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: selectedPod
+  - enforcements:
+    - set:
+        fromIdpToken: uid
+    field: runAsUser
+    sourceOfRule: null
+    specSelector: detachedObjects
+  - enforcements:
+    - set:
+        fromIdpToken: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: selectedContainer
+  - enforcements:
+    - default:
+        fromIdpToken: supplementalGroups
+    field: supplementalGroups
+    sourceOfRule: null
+    specSelector: containerSecurityContext
+  workloadType:
+    group: nvidia.com
+    kind: DynamoGraphDeployment
+    version: v1alpha1
+workload:
+  apiVersion: nvidia.com/v1alpha1
+  kind: DynamoGraphDeployment
+  spec:
+    services:
+      container:
+        extraPodSpec:
+          containers:
+          - name: selected
+            securityContext:
+              runAsGroup: 1002
+              runAsUser: 1001
+      pod:
+        extraPodSpec:
+          containers:
+          - name: inherits
+            securityContext: {}
+          securityContext:
+            runAsUser: 1001
+      sibling:
+        extraPodSpec:
+          containers:
+          - name: untouched
+            securityContext:
+              runAsUser: 2000

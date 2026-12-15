@@ -1,0 +1,24 @@
+policy:
+  effectiveRules:
+    - field: runAsUser
+      specSelector: allContainers
+      enforcements:
+        - set: {fromTheImage: uid}
+  breakdown:
+    specSelectors:
+      allContainers:
+        query: .spec.containers[] | if .name == "copy" then {name} else . end
+    fields:
+      runAsUser:
+        - specSelectors: [allContainers]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: v1
+  kind: Pod
+  spec:
+    securityContext: {runAsUser: 1000}
+    containers:
+      - name: main
+        securityContext: {runAsUser: 1001}
+      - name: copy

@@ -6,6 +6,7 @@
 package gvk_compliance
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,10 +15,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dsx-ai-factory/run-ai/runai-application-packages/jsonutils/conjungo"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/jsonutils/gojsonq"
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/validation"
 	policyApi "github.com/dsx-ai-factory/run-ai/runai-clients/policy-service-client/generated"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -40,34 +41,33 @@ type FinalizableEnforcement interface {
 	Finalize(fieldName string, rule *ResolvedRule) *policyApi.Error
 }
 
-// newEnforcement constructs the matching enforcement for whichever variant is populated on the given
-// PolicyRuleEnforcement. Returns nil if none of the known variants is set.
-func newEnforcement(a *policyApi.PolicyRuleEnforcement) Enforcement {
+func newEnforcement(ctx context.Context, manifest map[string]any, rule *ResolvedRule, a *policyApi.PolicyRuleEnforcement) (Enforcement, *policyApi.Error) {
 	switch {
 	case a.PolicyEnforcementSet != nil:
-		return &SetEnforcement{value: a.PolicyEnforcementSet.GetSet(), overwrite: true}
+		return resolveValueEnforcement(ctx, manifest, rule, a.PolicyEnforcementSet.GetSet(), "set")
 	case a.PolicyEnforcementDefault != nil:
-		return &SetEnforcement{value: a.PolicyEnforcementDefault.GetDefault(), overwrite: false}
+		return resolveValueEnforcement(ctx, manifest, rule, a.PolicyEnforcementDefault.GetDefault(), "default")
 	case a.PolicyEnforcementMatch != nil:
-		return &MatchEnforcement{enforcement: a.PolicyEnforcementMatch}
+		return &MatchEnforcement{enforcement: a.PolicyEnforcementMatch}, nil
 	case a.PolicyEnforcementElements != nil:
-		return &ElementsEnforcement{enforcement: a.PolicyEnforcementElements}
+		return &ElementsEnforcement{enforcement: a.PolicyEnforcementElements}, nil
 	case a.PolicyEnforcementItems != nil:
-		return &ItemsEnforcement{enforcement: a.PolicyEnforcementItems}
+		return &ItemsEnforcement{enforcement: a.PolicyEnforcementItems}, nil
 	case a.PolicyEnforcementLength != nil:
-		return &LengthEnforcement{enforcement: a.PolicyEnforcementLength}
+		return &LengthEnforcement{enforcement: a.PolicyEnforcementLength}, nil
 	case a.PolicyEnforcementOptions != nil:
-		return &OptionsEnforcement{enforcement: a.PolicyEnforcementOptions}
+		return &OptionsEnforcement{enforcement: a.PolicyEnforcementOptions}, nil
 	case a.PolicyEnforcementQuantityRange != nil:
-		return &QuantityRangeEnforcement{enforcement: a.PolicyEnforcementQuantityRange}
+		return &QuantityRangeEnforcement{enforcement: a.PolicyEnforcementQuantityRange}, nil
 	case a.PolicyEnforcementRange != nil:
-		return &RangeEnforcement{enforcement: a.PolicyEnforcementRange}
+		return &RangeEnforcement{enforcement: a.PolicyEnforcementRange}, nil
 	case a.PolicyEnforcementRequired != nil:
-		return &RequiredEnforcement{enforcement: a.PolicyEnforcementRequired}
+		return &RequiredEnforcement{enforcement: a.PolicyEnforcementRequired}, nil
 	case a.PolicyEnforcementBlocked != nil:
-		return &BlockedEnforcement{enforcement: a.PolicyEnforcementBlocked}
+		return &BlockedEnforcement{enforcement: a.PolicyEnforcementBlocked}, nil
 	}
-	return nil
+	LogBrokenRule(rule.rule, "unknown enforcement type on field %s", rule.rule.Field)
+	return nil, nil
 }
 
 type MatchEnforcement struct {
@@ -514,12 +514,14 @@ func blockedPresentMessage(erp *policyApi.EffectiveRulesEffectiveRulesInner, v a
 	return withRuleOccurrenceDetails("must not be set", erp, v, selectorPath, suffix)
 }
 
-// SetEnforcement assigns a value to the field. When overwrite is true the existing
-// value is replaced (PolicyEnforcementSet); when false the value is only assigned if
-// the field is currently absent (PolicyEnforcementDefault).
+// SetEnforcement applies formatter output for SET and DEFAULT.
 type SetEnforcement struct {
-	value     map[string]any
-	overwrite bool
+	manifestObjects manifestObjectIndex
+	protectedFields protectedSecurityFields
+	tokenAttribute  UserGroupAttribute
+	value           map[string]any
+	overwrite       bool
+	tokenSetTargets []map[string]any
 }
 
 func (ac *SetEnforcement) Exec(fieldName string, rule *ResolvedRule, _ []any, v any) *policyApi.Error {
@@ -539,9 +541,31 @@ func (ac *SetEnforcement) Exec(fieldName string, rule *ResolvedRule, _ []any, v 
 		}
 	}
 
+	options := newSetMergeOptions(ac.overwrite, formatter.ArrayKey)
+	var tokenSetField string
+	if ac.tokenAttribute != "" {
+		if v == nil {
+			return nil
+		}
+		location, err := ac.manifestObjects.find(v)
+		if err != nil {
+			return invalidValueSourceTarget(fieldName, SetSourceIdPToken, err.Error())
+		}
+		if ac.tokenAttribute == SupplementalGroupsAttribute && ac.manifestObjects.isContainerTarget(location) {
+			return invalidValueSourceTarget(fieldName, SetSourceIdPToken, "requires a pod selector for supplementalGroups")
+		}
+		copySecurityContext(location.object)
+		if ac.overwrite {
+			tokenSetField = userGroupAttributes[ac.tokenAttribute].securityField
+			v = gojsonq.NormalizeNumbers(v)
+		}
+	}
+	replaceGroups := tokenSetField == supplementalGroupsKey
+
 	argsValue := map[string]any{"named": ac.value}
 	iter := formatter.SetExpr.Run(map[string]any{}, argsValue)
 
+	var wroteTokenField bool
 	for {
 		calculated, ok := iter.Next()
 		if !ok {
@@ -558,7 +582,14 @@ func (ac *SetEnforcement) Exec(fieldName string, rule *ResolvedRule, _ []any, v 
 			continue
 		}
 
+		security := securityContextOf(srcValue)
+		groups, hasGroups := security[supplementalGroupsKey].([]any)
 		gojsonq.CleanMap(srcValue)
+		if replaceGroups && hasGroups && len(groups) == 0 {
+			// CleanMap drops empty lists, but an empty token claim clears groups.
+			security[supplementalGroupsKey] = []any{}
+			srcValue[securityContextKey] = security
+		}
 
 		// The gojq set expression emits plain float64/int for numbers, whereas
 		// the target spec was loaded with decoder.UseNumber() and holds
@@ -596,13 +627,52 @@ func (ac *SetEnforcement) Exec(fieldName string, rule *ResolvedRule, _ []any, v 
 			}
 		}
 
-		options := newSetMergeOptions(ac.overwrite, formatter.ArrayKey)
-		if err := conjungo.Merge(&v, srcValue, options); err != nil {
+		if !ac.overwrite {
+			// Token defaults leave existing lists alone. A regular merge can append.
+			srcValue = ac.protectedFields.filterDefault(v, srcValue, ac.tokenAttribute != "")
+		}
+
+		setsTokenField := tokenSetField != "" && securityContextOf(srcValue)[tokenSetField] != nil
+		if replaceGroups {
+			_, setsTokenField = securityContextOf(srcValue)[supplementalGroupsKey].([]any)
+		}
+		wroteTokenField = wroteTokenField || setsTokenField
+		if err := mergeSetValue(&v, srcValue, options, replaceGroups); err != nil {
 			return policyApi.NewError(http.StatusInternalServerError,
 				fmt.Sprintf("failed to merge set value for field %s: %v", fieldName, err))
 		}
+
+		if setsTokenField {
+			if target, ok := v.(map[string]any); ok {
+				ac.protectedFields.protect(target, tokenSetField)
+				ac.tokenSetTargets = append(ac.tokenSetTargets, target)
+			}
+		}
 	}
 
+	if tokenSetField != "" && !wroteTokenField {
+		return policyApi.NewError(http.StatusBadRequest,
+			fmt.Sprintf("field %s: fromIdpToken formatter must write to %s", fieldName, ac.tokenAttribute.securityFieldPath()))
+	}
+	return nil
+}
+
+// Finalize removes ID and group overrides after the token formatter has finished.
+func (ac *SetEnforcement) Finalize(_ string, _ *ResolvedRule) *policyApi.Error {
+	field := userGroupAttributes[ac.tokenAttribute].securityField
+	for _, pod := range ac.tokenSetTargets {
+		if field == supplementalGroupsKey {
+			// Kubernetes adds fsGroup and, under Merge, groups from the image.
+			ac.protectedFields.clearOverrides(pod, fsGroupKey)
+			securityContextOf(pod)[supplementalGroupsPolicyKey] = string(corev1.SupplementalGroupsPolicyStrict)
+			ac.protectedFields.protect(pod, supplementalGroupsPolicyKey)
+			continue
+		}
+		ac.manifestObjects.detachSharedContainers(pod)
+		for _, container := range podSpecContainers(pod) {
+			ac.protectedFields.clearOverrides(container, field)
+		}
+	}
 	return nil
 }
 

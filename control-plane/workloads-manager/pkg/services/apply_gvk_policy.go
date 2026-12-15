@@ -10,12 +10,14 @@ import (
 	"net/http"
 
 	"github.com/dsx-ai-factory/run-ai/runai-application-packages/convutils"
+	"github.com/dsx-ai-factory/run-ai/runai-common-packages/config"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/logging"
 	"github.com/dsx-ai-factory/run-ai/runai-common-packages/runaictx"
 
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-and-policies/clients/policies"
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-and-policies/gvk_compliance"
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/internal/generated/pkg/api"
+	ourConfig "github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/config"
 	"github.com/dsx-ai-factory/run-ai/control-plane/workloads-manager/pkg/database/models"
 	policyApi "github.com/dsx-ai-factory/run-ai/runai-clients/policy-service-client/generated"
 )
@@ -66,6 +68,10 @@ func ApplyPolicy(ctx context.Context, workload *models.WorkloadsQueueRecord, max
 	if workload.Configuration != nil {
 		submitterClaims = workload.Configuration.SubmitterIdPClaims
 	}
+	// Refuse token policies during rollout when there are no saved claims to enforce.
+	if len(submitterClaims) == 0 && !config.Get[*ourConfig.Services]().CaptureSubmitterIdPClaims && policyUsesIdPToken(pol.EffectiveRules) {
+		return []*api.Error{api.NewError(http.StatusServiceUnavailable, "fromIdpToken requires submitter claim capture to be enabled", nil)}
+	}
 	policyCtx := withSubmitterIdPClaims(ctx, submitterClaims)
 	errs := gvk_compliance.RunRulesWithDependencies(policyCtx, manifest, rules, specSelectors, maxErrors, gvk_compliance.AllCycles)
 	if len(errs) == 0 {
@@ -77,6 +83,20 @@ func ApplyPolicy(ctx context.Context, workload *models.WorkloadsQueueRecord, max
 		errResp = append(errResp, api.NewError(int(err.Code), err.Message, nil))
 	}
 	return errResp
+}
+
+func policyUsesIdPToken(rules []policyApi.EffectiveRulesEffectiveRulesInner) bool {
+	source := string(gvk_compliance.SetSourceIdPToken)
+	for _, rule := range rules {
+		for _, enforcement := range rule.Enforcements {
+			_, tokenSet := enforcement.PolicyEnforcementSet.GetSet()[source]
+			_, tokenDefault := enforcement.PolicyEnforcementDefault.GetDefault()[source]
+			if tokenSet || tokenDefault {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var submitterIdPClaimFields = [...]runaictx.ContextField{

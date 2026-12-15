@@ -1,0 +1,58 @@
+policy:
+  effectiveRules:
+    - field: securityContext
+      specSelector: allPodSpecs
+      enforcements:
+        - set: {value: {runAsUser: 1000}}
+    - field: runAsUser
+      specSelector: matchingInitContainers
+      enforcements:
+        - set: {fromTheImage: uid}
+    - field: securityContext
+      specSelector: allInitContainers
+      enforcements:
+        - default: {value: {runAsUser: 3333, readOnlyRootFilesystem: true}}
+  breakdown:
+    specSelectors:
+      allPodSpecs:
+        query: .spec.services[].extraPodSpec
+      matchingInitContainers:
+        query: >-
+          .spec.services[].extraPodSpec | (.initContainers // [])[]?
+          | select((.command, .args // [])[]? as $argument
+                   | $argument == "(.initContainers // [])[]?"
+                     or $argument == "quote: \" nested: \("(.initContainers // [])[]? | to_entries[] | .value")")
+      allInitContainers:
+        # Visit the protected container first to catch mutation of shared arguments.
+        query: .spec.services["b-selected", "a-decoy"].extraPodSpec.initContainers[]
+    fields:
+      runAsUser:
+        - specSelectors: [matchingInitContainers]
+          specRef: securityContext.runAsUser
+          formatter: {builtin: KeyValue}
+      securityContext:
+        - specSelectors: [allPodSpecs, allInitContainers]
+          specRef: securityContext
+          formatter: {builtin: KeyValue}
+workload:
+  apiVersion: nvidia.com/v1alpha1
+  kind: DynamoGraphDeployment
+  spec:
+    services:
+      a-decoy:
+        extraPodSpec:
+          initContainers:
+            - name: plain
+              command: [ignored]
+              args: ['.initContainers[]?']
+            - name: interpolated
+              args: ['quote: " nested: .initContainers[]? | to_entries[] | .value']
+      b-selected:
+        extraPodSpec:
+          containers: [{name: app}]
+          initContainers:
+            - name: plain
+              args: ['(.initContainers // [])[]?']
+              securityContext: {runAsUser: 1001}
+            - name: interpolated
+              args: ['quote: " nested: (.initContainers // [])[]? | to_entries[] | .value']
